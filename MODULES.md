@@ -236,9 +236,9 @@ AppLed_AttachEvents()            // 先装日志钩子
 Led_Init() + register(Led_Tick)
 Key_Init() + register(Key_Tick)
 Buzzer_Init() + register(Buzzer_Tick)
-AppLed_Init() / AppKey_Init() / AppWifiPolicy_Init()
+register(AppLed_Task) / AppKey_Init() / AppWifiPolicy_Init() + register(AppWifi_Task)
 Wifi_Init() + register(Wifi_Tick)
-BlinkerApp_Init()
+BlinkerApp_Init() + register(BlinkerApp_Task)
 TimeFmt_Init(wifi_is_connected)
 AppCmd_Init()
 ```
@@ -251,7 +251,7 @@ AppCmd_Init()
 
 以 BlinkLed 为例：
 
-1. 复制 `BlinkLibs/BlinkLed` 到目标工程的 libraries 目录。
+1. 复制 `libs/BlinkLed` 到目标工程的 libraries 目录。
 2. 目标工程中：
 
 ```cpp

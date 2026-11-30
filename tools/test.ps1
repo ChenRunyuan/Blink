@@ -9,13 +9,13 @@ $build = Join-Path $root "tests\host\test_pure.exe"
 $argsList = @(
     "-std=c++11", "-Wall", "-Wextra",
     "-I$root\tests\host\stubs",
-    "-I$root\..\BlinkLibs\BlinkConfig\src",
-    "-I$root\..\BlinkLibs\BlinkCmd\src",
-    "-I$root\..\BlinkLibs\BlinkTimeFmt\src",
+    "-I$root\libs\BlinkConfig\src",
+    "-I$root\libs\BlinkCmd\src",
+    "-I$root\libs\BlinkTimeFmt\src",
     "$root\tests\host\test_pure.cpp",
     "$root\tests\host\stubs\stub.cpp",
-    "$root\..\BlinkLibs\BlinkCmd\src\cmd.cpp",
-    "$root\..\BlinkLibs\BlinkTimeFmt\src\time_fmt.cpp",
+    "$root\libs\BlinkCmd\src\cmd.cpp",
+    "$root\libs\BlinkTimeFmt\src\time_fmt.cpp",
     "-o", $build
 )
 

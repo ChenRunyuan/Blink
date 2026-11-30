@@ -1,7 +1,7 @@
 # Sync BlinkLibs sources into the Arduino global libraries folder and verify by SHA-256.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\sync_libs.ps1
 param(
-    [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) "..\BlinkLibs"),
+    [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) "libs"),
     [string]$TargetRoot = (Join-Path $env:USERPROFILE "Documents\Arduino\libraries")
 )
 
