@@ -14,7 +14,7 @@
 ```
                           +-----------------------------+
                           |  应用层（本工程，非库）      |
-                          |  Blink.ino / init.cpp       |
+                          |  Blink.ino / src/init.cpp   |
                           |  app_led / app_key          |
                           |  app_wifi / app_cmd         |
                           |  blinker_app                |
@@ -66,12 +66,12 @@
 | 应用文件 | 依赖的模块 | 职责 |
 | --- | --- | --- |
 | `Blink.ino` | BlinkLoopSched | `setup()` 清空调度表并调用 `userInit()`；`loop()` 调用 `loopSchedRun()` |
-| `init.cpp` | 全部模块 + BlinkLoopSched + BlinkCmd | 唯一装配点：初始化硬件、注册 Tick、注入回调 |
-| `app_led.cpp` | BlinkLed、BlinkWiFi、blinker_app、BlinkLoopSched、BlinkLog | 业务状态 → 灯效；LED 事件 → 日志 |
+| `src/init.cpp` | 全部模块 + BlinkLoopSched + BlinkCmd | 唯一装配点：初始化硬件、注册所有任务、注入回调 |
+| `app_led.cpp` | BlinkLed、BlinkWiFi、blinker_app、BlinkLog | 业务状态 → 灯效；LED 事件 → 日志 |
 | `app_key.cpp` | BlinkKey、BlinkLed、BlinkBuzzer、blinker_app、BlinkWiFi | 按键事件 → 业务动作 |
-| `app_wifi.cpp` | BlinkWiFi、BlinkBuzzer、BlinkLoopSched | WiFi 状态 → 提示音 |
+| `app_wifi.cpp` | BlinkWiFi、BlinkBuzzer | WiFi 状态 → 提示音 |
 | `app_cmd.cpp` | BlinkCmd、BlinkLed、BlinkBuzzer、BlinkWiFi、BlinkWiFiStore、blinker_app、BlinkTimeFmt | 注册串口调试命令 |
-| `blinker_app.cpp` | BlinkWiFiStore、BlinkWiFi、BlinkLed、BlinkBuzzer、BlinkLoopSched、BlinkLog、Blinker | 点灯云接入 |
+| `blinker_app.cpp` | BlinkWiFi、BlinkLed、BlinkBuzzer、BlinkLog、Blinker | 点灯云接入 |
 
 ---
 
@@ -251,7 +251,7 @@ AppCmd_Init()
 
 以 BlinkLed 为例：
 
-1. 复制 `libs/BlinkLed` 到目标工程的 libraries 目录。
+1. 复制仓库根目录的 `libs/BlinkLed` 到目标工程的 libraries 目录。
 2. 目标工程中：
 
 ```cpp

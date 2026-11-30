@@ -23,7 +23,7 @@
 /* ==================== 点灯科技参数 ==================== */
 // Secret Key 放在不进版本库的 secrets.h 中，避免随源码泄露。
 // 点灯 App -> 添加设备 -> Arduino -> WiFi 接入 -> Secret Key
-#include "secrets.h"
+#include "../secrets.h"
 
 #ifndef BLINKER_AUTH_KEY
 #error "请创建 secrets.h 并定义 BLINKER_AUTH_KEY（该文件不应提交到版本库）"

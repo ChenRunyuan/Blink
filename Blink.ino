@@ -8,7 +8,7 @@
  *     - 值班表容量由 LOOP_FUNC_SIZE 控制（默认 16，可在编译选项覆盖）。
  *   各硬件模块（led/key/buzzer/uart/wifi）只提供 Init + Tick，不自行注册任务；
  *   应用策略任务（app_led/app_wifi/blinker）同样只提供任务函数；
- *   所有任务统一由 init.cpp 的 userInit() 装配并登记到主循环调度器。
+ *   所有任务统一由 src/init.cpp 的 userInit() 装配并登记到主循环调度器。
  *
  *   使用约定：
  *     1) setup() 先 mainInit() 清空值班表，再 userInit() 注册任务；
@@ -18,7 +18,7 @@
 
 #include <Arduino.h>
 
-#include "init.h"
+#include "src/init.h"
 
 /*
  * 工程依赖的本地库：在这里显式包含，保证 Arduino IDE 的依赖发现阶段

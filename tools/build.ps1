@@ -19,7 +19,7 @@ if (-not (Test-Path $cli)) {
 # Pin the verified toolchain: Blinker 0.3.x is known to misbehave on ESP32 core 3.x/4.x.
 $coreList = (& $cli core list) -join "`n"
 if ($coreList -notmatch "esp32:esp32\s+2\.0\.9") {
-    throw "ESP32 core 2.0.9 is required (see MODULES.md section 7)"
+    throw "ESP32 core 2.0.9 is required (see docs/MODULES.md section 7)"
 }
 
 $extra = @()
