@@ -2,7 +2,7 @@
  * @file WiFiDemo.ino
  * @brief BlinkWiFi 使用示例：有配置自动连接，无配置进入 AP 配网
  * @details
- *   首次运行：手机连接热点 ESP_XXXXXX（密码 espXXXXXX），浏览器会自动弹出配网页
+ *   首次运行：手机连接开放热点 ESP_XXXXXX（无密码），浏览器会自动弹出配网页
  *   （或手动访问 http://192.168.4.1），选择 WiFi、输入密码、保存后设备自动重启。
  *   本库不依赖调度器，在 loop 里调用 Wifi_Tick 即可。
  */

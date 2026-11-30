@@ -424,16 +424,13 @@ void Wifi_StartConfigMode(void)
     WiFi.disconnect();
     WiFi.mode(WIFI_AP);
 
-    // 热点名/密码：ESP_ + 芯片ID后6位HEX（如 ESP_A1B2C3）。
+    // 热点名：ESP_ + 芯片ID后6位HEX（如 ESP_A1B2C3）；按需求使用开放热点（无密码）。
     // ESP32 无 getChipId()，按 MAC 低 24 位派生（与 ESP8266 版语义一致）。
     char ap_name[16];
-    char ap_pass[16];
     unsigned mac24 = (unsigned)((uint32_t)(ESP.getEfuseMac() & 0xFFFFFF));
     snprintf(ap_name, sizeof(ap_name), "ESP_%06X", mac24);
-    snprintf(ap_pass, sizeof(ap_pass), "esp%06x", mac24);
 
-    // 热点必须加密：否则同网段任何人都能打开配网页改写 WiFi 凭据
-    if (!WiFi.softAP(ap_name, ap_pass))
+    if (!WiFi.softAP(ap_name))
     {
         LOG_E("启动配网热点失败");
         g_config_mode = false;
@@ -451,7 +448,7 @@ void Wifi_StartConfigMode(void)
     g_web.onNotFound(handle_notfound);
     g_web.begin();
 
-    LOG_I("已进入配网模式: 热点 \"%s\"，密码 \"%s\"", ap_name, ap_pass);
+    LOG_I("已进入配网模式: 开放热点 \"%s\"（无密码）", ap_name);
     LOG_I("浏览器会自动打开；若未弹出请手动访问 %s", WiFi.softAPIP().toString().c_str());
 }
 
