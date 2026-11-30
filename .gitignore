@@ -3,8 +3,6 @@ secrets.h
 
 # 构建产物 / IDE 临时文件
 build/
-tests/host/*.exe
-tests/host/test_pure
 *.tmp
 .screenshots/
 

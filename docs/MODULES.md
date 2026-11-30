@@ -5,12 +5,29 @@
 - 单一职责：硬件/协议模块只做自己的事，不负责调度、不负责日志输出。
 - 依赖倒置：调度器由应用层使用；日志/业务策略由应用层实现。
 - 可独立移植：任意单个模块库复制到其他工程，只需调用它的 `Init` + `Tick` 即可运行。
-- 行为保持：灯效节奏、按键判定、提示音、WiFi 配网、串口命令等逻辑均未改变。
+- 当前行为：配网热点为开放热点（无密码），10 分钟无操作自动退出；密钥固定保存在本地 `secrets.h`。
+
+> 文档状态：最终版本（2026-11-30），与当前 `master` 代码一致。
 
 ---
 
 ## 1. 总体架构
 
+项目目录（最终结构）：
+
+```text
+Blink/
+├─ Blink.ino                 # Arduino 入口
+├─ secrets.h                 # 本地密钥（不入库）
+├─ src/                      # 应用层与组合根
+├─ libs/                     # 11 个可复用库
+├─ tools/                    # 构建与库同步脚本
+├─ docs/                     # 架构与移植文档
+├─ README.md
+└─ .github/workflows/ci.yml  # CI：固件编译
+```
+
+分层关系：
 ```
                           +-----------------------------+
                           |  应用层（本工程，非库）      |
@@ -67,11 +84,11 @@
 | --- | --- | --- |
 | `Blink.ino` | BlinkLoopSched | `setup()` 清空调度表并调用 `userInit()`；`loop()` 调用 `loopSchedRun()` |
 | `src/init.cpp` | 全部模块 + BlinkLoopSched + BlinkCmd | 唯一装配点：初始化硬件、注册所有任务、注入回调 |
-| `app_led.cpp` | BlinkLed、BlinkWiFi、blinker_app、BlinkLog | 业务状态 → 灯效；LED 事件 → 日志 |
-| `app_key.cpp` | BlinkKey、BlinkLed、BlinkBuzzer、blinker_app、BlinkWiFi | 按键事件 → 业务动作 |
-| `app_wifi.cpp` | BlinkWiFi、BlinkBuzzer | WiFi 状态 → 提示音 |
-| `app_cmd.cpp` | BlinkCmd、BlinkLed、BlinkBuzzer、BlinkWiFi、BlinkWiFiStore、blinker_app、BlinkTimeFmt | 注册串口调试命令 |
-| `blinker_app.cpp` | BlinkWiFi、BlinkLed、BlinkBuzzer、BlinkLog、Blinker | 点灯云接入 |
+| `src/app_led.cpp` | BlinkLed、BlinkWiFi、blinker_app、BlinkLog | 业务状态 → 灯效；LED 事件 → 日志 |
+| `src/app_key.cpp` | BlinkKey、BlinkLed、BlinkBuzzer、blinker_app、BlinkWiFi | 按键事件 → 业务动作 |
+| `src/app_wifi.cpp` | BlinkWiFi、BlinkBuzzer | WiFi 状态 → 提示音 |
+| `src/app_cmd.cpp` | BlinkCmd、BlinkLed、BlinkBuzzer、BlinkWiFi、BlinkWiFiStore、blinker_app、BlinkTimeFmt | 注册串口调试命令 |
+| `src/blinker_app.cpp` | BlinkWiFi、BlinkLed、BlinkBuzzer、BlinkLog、Blinker | 点灯云接入 |
 
 ---
 
@@ -90,6 +107,7 @@ void Led_ManualSet(bool on);                // 手动接管：常亮/常灭
 bool Led_ManualToggle(void);                // 翻转并接管
 void Led_ManualRelease(void);               // 释放接管
 bool Led_IsManual(void);                    // 是否手动接管
+bool Led_IsOn(void);                        // 手动接管时的逻辑开关状态
 bool Led_IsBooting(void);                   // 是否仍在自检
 ```
 
@@ -143,7 +161,7 @@ void UART_Tick(void);                              // 每轮 loop 调用
 职责：`<命令名>[,参数]` 的解析、注册表与分发；不依赖调度器和业务模块。
 
 ```c
-void Cmd_Register(const char *name, CmdHandler_t handler, const char *desc);
+bool Cmd_Register(const char *name, CmdHandler_t handler, const char *desc); // 表满/参数无效返回 false
 void Cmd_Reset(void);
 bool Cmd_Parse(const char *line, CmdLine_t *out);
 void Cmd_Dispatch(const char *line);
@@ -162,7 +180,15 @@ bool wifi_is_connected(void);
 bool Wifi_IsConnecting(void);
 bool Wifi_IsConfigMode(void);
 void Wifi_RegConnectHook(void (*fn)(void)); // STA 刚连上时通知应用层
+const char *Wifi_GetSsid(void);             // 已配置的 SSID（无配置返回空串）
+const char *Wifi_GetPassword(void);         // 已配置的密码
 ```
+
+行为要点：
+
+- 配网热点：`ESP_XXXXXX`，开放热点（无密码），10 分钟无操作自动重启
+- 连接超时后按 5s→60s 指数退避重连；失联超过 10 分钟重启
+- 配网页保存接口仅接受 `POST /save`，SSID 做 JSON/HTML 转义
 
 ### 3.7 BlinkWiFiStore
 
@@ -171,7 +197,7 @@ void Wifi_RegConnectHook(void (*fn)(void)); // STA 刚连上时通知应用层
 ```c
 bool WifiStore_Save(const char *ssid, const char *pass);
 bool WifiStore_Load(char *ssid, char *pass);
-void WifiStore_Clear(void);
+bool WifiStore_Clear(void);                 // 返回 false 时由上层提示失败
 ```
 
 ### 3.8 BlinkTimeFmt
@@ -193,7 +219,14 @@ CbResult_t unRegisterLoopCallBack(const char *funcName);
 void mainInit(void);
 void loopSchedRun(void);
 
-// BlinkLog
+// 可选项：
+//   LOOP_SCHED_IDLE_MS  每轮空闲休眠毫秒数（默认 1）
+//   LOOP_SCHED_PROFILE  置 1 时记录每个任务的最大耗时
+#if LOOP_SCHED_PROFILE
+void loopSchedDumpProfile(Print &out);
+#endif
+
+// BlinkLog：日志带 [millis] 时间戳
 size_t Log_Printf(const char *fmt, ...);
 // 宏：LOG_I / LOG_W / LOG_E / LOG_BARE
 ```
@@ -226,7 +259,7 @@ size_t Log_Printf(const char *fmt, ...);
 | `uart.cpp → cmd.h` | 删除；改为 `UART_SetLineHandler()` 注入 `Cmd_Dispatch` |
 | `wifi.cpp → loop_sched.h` | 删除；改为 `Wifi_Tick()` |
 
-### 4.3 应用层接线（init.cpp）
+### 4.3 应用层接线（src/init.cpp）
 
 `userInit()` 中的装配顺序：
 
@@ -281,10 +314,10 @@ void loop()  { Led_Tick(); }
 
 | 验证项 | 结果 |
 | --- | --- |
-| 11 个库联合编译链接（BlinkConfig/Log/LoopSched/Led/Key/Buzzer/Uart/Cmd/TimeFmt/WiFiStore/WiFi） | 通过：Flash 1,038,097 B（79%），RAM 56,628 B（17%） |
-| 全部库示例（LedDemo / KeyDemo / BuzzerDemo / UartDemo / WiFiDemo / CmdDemo / LoopSchedDemo / LogDemo / TimeFmtDemo / WiFiStoreDemo） | 全部通过 |
-| 应用层集成编译（init + app_led/app_key/app_wifi/app_cmd，Blinker 用桩替代） | 通过：Flash 1,047,393 B（79%），RAM 56,644 B（17%） |
-| 实际 Blink 草图（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,147,361 B（87%），RAM 59,236 B（18%） |
+| 11 个库联合编译链接 | 通过（BlinkConfig/Log/LoopSched/Led/Key/Buzzer/Uart/Cmd/TimeFmt/WiFiStore/WiFi） |
+| 全部库示例 | 全部通过 |
+| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,148,809 B（87%），RAM 54,956 B（16%） |
+| GitHub Actions 固件编译 | 已接入，Push/PR 自动执行 |
 
 ### 关于 ESP32 core 版本（重要）
 
@@ -293,7 +326,7 @@ void loop()  { Led_Tick(); }
 1. Blinker 0.3.10230510 引用了 core 4.0.0 已删除的旧头文件，无法编译；
 2. 即使补丁后能编译，Blinker 0.3.x 在 core 4.0.0 上的运行时行为也不稳定，可能出现 WiFi 反复重连、云端连接不上。
 
-因此推荐继续使用 **core 2.0.9**。已重新安装该版本，上述完整工程编译通过（1,147,361 B / 87%）。
+因此推荐继续使用 **core 2.0.9**。已重新安装该版本，上述完整工程编译通过（1,148,809 B / 54,956 B）。
 
 ### Blinker 兼容补丁（按核心版本自动生效）
 
@@ -328,7 +361,7 @@ void loop()  { Led_Tick(); }
 | 开发板 | ESP32-WROOM-DA Module（`esp32:esp32:esp32da`） |
 | 分区方案 | Default 4MB with spiffs（1.2MB APP） |
 | Blinker | 0.3.10230510 |
-| Arduino CLI | 本机当前版本 |
+| Arduino CLI | Arduino IDE 2 内置版本 / 独立 arduino-cli |
 
 ### 7.1 风险分级
 
@@ -338,7 +371,9 @@ void loop()  { Led_Tick(); }
 | Blinker 兼容补丁被覆盖 | **高（运维）** | 重装/升级 Blinker 会丢失 `BlinkerUpdater.cpp`、`WebSockets.cpp` 的条件补丁。升级后需重新检查。 |
 | `analogWrite()` 的 LEDC 默认参数变化 | 中 | core 2.x/3.x/4.x 的 PWM 频率/分辨率默认值不同，LED 亮度或闪烁节奏可能变化。升级核心后需实测 LED 自检、呼吸灯。 |
 | WiFi 自动重连/省电策略变化 | 中 | 不同核心的 `WiFi.setAutoReconnect`、modem sleep 行为可能不同，可能影响掉线恢复和 MQTT 稳定性。升级后需做断网重连测试。 |
-| Arduino 库不锁定版本 | 中 | Arduino 库管理器无法在工程内锁定 Blinker/core 版本；成员机器重装环境可能漂移。以本文档的版本表为准。 |
+| Arduino 库不锁定版本 | 中 | 通过 `tools/build.ps1` 校验 core 2.0.9、`tools/sync_libs.ps1` 校验库哈希，CI 复用同一组合；重装环境仍以本文档版本表为准。 |
+| 配网热点为开放热点 | 中（按需求） | 未配网或长按进入配网时开启，附近设备可直接访问 `192.168.4.1`；已有 10 分钟无操作自动退出。部署环境需知晓该行为。 |
+| 点灯密钥固定 | 低 | 密钥保存在本地 `secrets.h` 且不入库；如需更换需重新编译固件。 |
 | `WiFi.persistent()`、`WebServer::send_P()` 等旧 API | 低 | 在 core 4.0.0 上仍可编译，但未来可能废弃；升级时关注编译警告。 |
 | `configTime()` / SNTP、`Preferences` | 低 | 公共 Arduino API，2.x/3.x/4.x 基本稳定。 |
 | 私有 ESP-IDF 头文件 | 无 | 本项目代码只使用 Arduino 公共 API，没有直接 include `esp_*`/`soc/`/`hal/` 私有头。 |
@@ -346,7 +381,7 @@ void loop()  { Led_Tick(); }
 ### 7.2 升级任何版本前的回归清单
 
 1. 编译通过，且 Flash/RAM 未超限。
-2. WiFi 能读取已保存配置并连接；长按按键能进入 AP 配网。
+2. WiFi 能读取已保存配置并连接；长按按键能进入开放热点配网，且 10 分钟无操作后自动退出。
 3. LED 上电自检、各状态灯效正常。
 4. 点灯 App 能连上云端，按键事件和 LED 开关能同步。
 5. 串口命令 `status` / `wifi` / `wifiscan` / `wifiset` 正常。

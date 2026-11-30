@@ -12,7 +12,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 - **按键交互**：按下提示音、短按开关灯、长按重新配网、双击上报点灯 App
 - **串口命令**：状态查看、LED/蜂鸣器控制、WiFi 扫描与串口配网、重启
 - **点灯云**：WiFi 连上后自动接入，支持 App 开关灯与按键事件通知
-- **可测试**：纯逻辑主机侧单元测试 + GitHub Actions CI（测试 + 固件编译）
+- **持续集成**：GitHub Actions 自动编译固件，防止版本漂移
 
 ## 目录结构
 
@@ -28,10 +28,9 @@ Blink/
 │  ├─ app_wifi.cpp/.h        # WiFi 提示音策略
 │  └─ app_cmd.cpp/.h         # 串口命令实现
 ├─ libs/                     # 可复用本地库（LED/按键/蜂鸣器/UART/命令/日志/调度/WiFi/存储/时间）
-├─ tools/                    # 构建、库同步、主机测试、本地 CI 预演脚本
-├─ tests/host/               # 主机侧单元测试与 Arduino 桩
+├─ tools/                    # 构建与库同步脚本
 ├─ docs/MODULES.md           # 架构、模块接口、移植与版本风险说明
-└─ .github/workflows/ci.yml  # GitHub Actions：主机测试 + 固件编译
+└─ .github/workflows/ci.yml  # GitHub Actions：固件编译
 ```
 
 ## 硬件
@@ -135,26 +134,17 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Profile
 | `blinker` | 查看点灯云连接状态 |
 | `reboot` | 重启设备 |
 
-## 构建与测试
+## 构建与验证
 
 ```powershell
-# 主机侧单元测试（命令解析、注册表、时间格式化）
-powershell -ExecutionPolicy Bypass -File tools\test.ps1
+# 同步本地库（SHA-256 校验）
+powershell -ExecutionPolicy Bypass -File tools\sync_libs.ps1
 
-# 本地完整复刻 CI（库同步 + 单测 + 固件编译）
-powershell -ExecutionPolicy Bypass -File tools\ci-local.ps1
+# 一键编译（同时校验 ESP32 core 版本）
+powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
 
-Linux / CI 环境：
-
-```bash
-bash tools/test.sh
-```
-
-推送到 GitHub 后，`.github/workflows/ci.yml` 会执行：
-
-1. `host-tests`：主机侧单元测试
-2. `firmware`：安装 ESP32 core 2.0.9 + Blinker，生成占位密钥并编译固件
+推送到 GitHub 后，`.github/workflows/ci.yml` 会自动安装 ESP32 core 2.0.9 与 Blinker，生成占位密钥并编译固件，确保仓库代码始终可构建。
 
 ## 架构说明
 
