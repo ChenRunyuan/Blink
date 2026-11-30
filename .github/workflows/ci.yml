@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run host unit tests
+        run: bash tools/test.sh
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v1
+
+      - name: Install ESP32 core 2.0.9
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@2.0.9
+
+      - name: Install Blinker 0.3.10230510
+        run: arduino-cli lib install "Blinker@0.3.10230510"
+
+      - name: Create CI secrets.h
+        run: |
+          cat > secrets.h <<'EOF'
+          #ifndef __BLINK_SECRETS_H__
+          #define __BLINK_SECRETS_H__
+          #define BLINKER_AUTH_KEY "ci-placeholder"
+          #endif
+          EOF
+
+      - name: Compile firmware
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32da \
+            --libraries libs \
+            --build-path build \
+            .

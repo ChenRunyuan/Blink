@@ -13,6 +13,7 @@
 #include "cmd.h"
 #include "Log.h"
 #include "led.h"
+#include "loop_sched.h"
 #include "buzzer.h"
 #include "wifi_manager.h"
 #include "wifi_store.h"
@@ -72,6 +73,10 @@ static bool cmd_status(const CmdLine_t *cmd)
         Serial.println("手动接管（常亮/常灭）");
     else
         Serial.println("自动状态灯（自检/配网/WiFi/云端）");
+
+#if LOOP_SCHED_PROFILE
+    loopSchedDumpProfile(Serial);
+#endif
 
     return true;
 }

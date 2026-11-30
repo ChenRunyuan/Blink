@@ -1,5 +1,7 @@
 # One-click build: sync libraries, then compile with arduino-cli.
-# Usage: powershell -ExecutionPolicy Bypass -File tools\build.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File tools\build.ps1 [-Profile]
+param([switch]$Profile)
+
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,7 +22,12 @@ if ($coreList -notmatch "esp32:esp32\s+2\.0\.9") {
     throw "ESP32 core 2.0.9 is required (see MODULES.md section 7)"
 }
 
-& $cli compile --fqbn esp32:esp32:esp32da --build-path (Join-Path $env:TEMP "blink_build") $root
+$extra = @()
+if ($Profile) {
+    $extra += @("--build-property", "compiler.cpp.extra_flags=-DLOOP_SCHED_PROFILE=1")
+}
+
+& $cli compile --fqbn esp32:esp32:esp32da --build-path (Join-Path $env:TEMP "blink_build") @extra $root
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed"
 }

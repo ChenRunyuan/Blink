@@ -62,6 +62,8 @@
 #ifndef __LOOP_SCHED_H__
 #define __LOOP_SCHED_H__
 
+class Print;   // Arduino 打印接口前置声明（仅耗时统计使用）
+
 /**
  * @brief 值班表最多能放多少个任务（编译期可覆盖，默认 16）
  * @details 每个格子占一个函数指针 + 32 字节名字，满载时报 CB_ERR_FULL。
@@ -76,6 +78,15 @@
  */
 #ifndef LOOP_SCHED_IDLE_MS
 #define LOOP_SCHED_IDLE_MS 1
+#endif
+
+/**
+ * @brief 是否开启逐任务耗时统计（默认关闭）
+ * @details 调试时用编译选项 -DLOOP_SCHED_PROFILE=1 打开；
+ *          开启后每次 Task 执行都会调用 micros() 记录历史最大耗时。
+ */
+#ifndef LOOP_SCHED_PROFILE
+#define LOOP_SCHED_PROFILE 0
 #endif
 
 /**
@@ -222,5 +233,13 @@ void mainInit(void);
  *   任务必须短小、非阻塞；某个任务卡住会拖慢后面所有任务。
  */
 void loopSchedRun(void);
+
+#if LOOP_SCHED_PROFILE
+/**
+ * @brief 打印每个已注册任务的单次历史最大耗时（微秒）
+ * @param out 输出对象（通常传 Serial）
+ */
+void loopSchedDumpProfile(Print &out);
+#endif
 
 #endif //__LOOP_SCHED_H__
