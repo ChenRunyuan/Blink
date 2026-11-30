@@ -3,6 +3,7 @@ secrets.h
 
 # 构建产物 / IDE 临时文件
 build/
+*.exe
 *.tmp
 .screenshots/
 
