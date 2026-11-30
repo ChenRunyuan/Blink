@@ -19,9 +19,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 ```text
 Blink/
 ├─ Blink.ino                 # Arduino 入口（setup/loop）
-├─ secrets.h                 # 密钥模板（****，入库）
-├─ secrets.local.example.h   # 本地密钥示例（复制为 secrets.local.h）
-├─ secrets.local.h           # 真实密钥（本地，已忽略）
+├─ secrets.h                 # 点灯 Key（下载后把 **** 换成真实 Key）
 ├─ src/                      # 应用层与组合根
 │  ├─ init.cpp / init.h      # 唯一装配点：初始化模块并登记所有任务
 │  ├─ blinker_app.cpp/.h     # 点灯云接入
@@ -60,25 +58,13 @@ arduino-cli lib install "Blinker@0.3.10230510"
 
 ### 2. 配置密钥
 
-仓库中的 `secrets.h` 是密钥模板，密钥固定为 `****` 占位。真实密钥请复制示例文件后填写：
-
-```powershell
-Copy-Item secrets.local.example.h secrets.local.h
-```
-
-macOS / Linux：
-
-```bash
-cp secrets.local.example.h secrets.local.h
-```
-
-然后编辑 `secrets.local.h`，把占位内容替换为点灯控制台分配的 Secret Key：
+打开根目录的 `secrets.h`，把 `****` 替换为点灯控制台分配的真实设备 Key 即可：
 
 ```cpp
 #define BLINKER_AUTH_KEY "你的点灯 Secret Key"
 ```
 
-`secrets.local.h` 已被 `.gitignore` 忽略，不会提交。编译时 `secrets.h` 会优先包含它；未创建时仍可编译，但设备无法连接点灯云。
+修改后可直接编译；真实密钥不要提交，提交前请把该文件改回 `****`。
 
 ### 3. 同步本地库并编译
 
@@ -170,11 +156,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 ## 安全注意事项
 
-- `secrets.local.h` 已加入 `.gitignore`；仓库只提交 `****` 模板
-- 请勿把真实密钥写入 `secrets.h` 后提交
+- 仓库中的 `secrets.h` 只保留 `****` 占位；本地替换为真实 Key 后请勿提交
+- 提交前请确认 `git diff secrets.h` 中没有真实密钥
 - 配网热点为开放热点（无密码）；仅在未配网或长按进入时开启，10 分钟无操作自动退出
 - 配网页面保存接口仅接受 POST，并对 SSID 做转义
-- 设备密钥固定保存在本地 `secrets.local.h`，请勿提交或外传
+- 设备密钥固定在 `secrets.h` 中配置，请勿外传
 
 ## 常见问题
 
