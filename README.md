@@ -20,6 +20,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 Blink/
 ├─ Blink.ino                 # Arduino 入口（setup/loop）
 ├─ secrets.h                 # 密钥模板（****，入库）
+├─ secrets.local.example.h   # 本地密钥示例（复制为 secrets.local.h）
 ├─ secrets.local.h           # 真实密钥（本地，已忽略）
 ├─ src/                      # 应用层与组合根
 │  ├─ init.cpp / init.h      # 唯一装配点：初始化模块并登记所有任务
@@ -59,16 +60,25 @@ arduino-cli lib install "Blinker@0.3.10230510"
 
 ### 2. 配置密钥
 
-仓库中的 `secrets.h` 是密钥模板，密钥固定为 `****` 占位。真实密钥请放在同目录的 `secrets.local.h`（已忽略，不会提交）：
+仓库中的 `secrets.h` 是密钥模板，密钥固定为 `****` 占位。真实密钥请复制示例文件后填写：
 
-```cpp
-#ifndef __BLINK_SECRETS_LOCAL_H__
-#define __BLINK_SECRETS_LOCAL_H__
-#define BLINKER_AUTH_KEY "你的点灯 Secret Key"
-#endif
+```powershell
+Copy-Item secrets.local.example.h secrets.local.h
 ```
 
-编译时 `secrets.h` 会优先包含 `secrets.local.h`；未配置真实密钥时仍可编译，但设备无法连接点灯云。
+macOS / Linux：
+
+```bash
+cp secrets.local.example.h secrets.local.h
+```
+
+然后编辑 `secrets.local.h`，把占位内容替换为点灯控制台分配的 Secret Key：
+
+```cpp
+#define BLINKER_AUTH_KEY "你的点灯 Secret Key"
+```
+
+`secrets.local.h` 已被 `.gitignore` 忽略，不会提交。编译时 `secrets.h` 会优先包含它；未创建时仍可编译，但设备无法连接点灯云。
 
 ### 3. 同步本地库并编译
 

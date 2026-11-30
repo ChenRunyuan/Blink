@@ -19,6 +19,7 @@
 Blink/
 ├─ Blink.ino                 # Arduino 入口
 ├─ secrets.h                 # 密钥模板（****）；真实密钥放 secrets.local.h
+├─ secrets.local.example.h   # 本地密钥示例（复制为 secrets.local.h）
 ├─ src/                      # 应用层与组合根
 ├─ libs/                     # 11 个可复用库
 ├─ tools/                    # 构建与库同步脚本
