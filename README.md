@@ -19,7 +19,8 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 ```text
 Blink/
 ├─ Blink.ino                 # Arduino 入口（setup/loop）
-├─ secrets.h                 # 本地密钥，已加入 .gitignore，不入库
+├─ secrets.h                 # 密钥模板（****，入库）
+├─ secrets.local.h           # 真实密钥（本地，已忽略）
 ├─ src/                      # 应用层与组合根
 │  ├─ init.cpp / init.h      # 唯一装配点：初始化模块并登记所有任务
 │  ├─ blinker_app.cpp/.h     # 点灯云接入
@@ -58,16 +59,16 @@ arduino-cli lib install "Blinker@0.3.10230510"
 
 ### 2. 配置密钥
 
-在仓库根目录创建 `secrets.h`（该文件不会提交）：
+仓库中的 `secrets.h` 是密钥模板，密钥固定为 `****` 占位。真实密钥请放在同目录的 `secrets.local.h`（已忽略，不会提交）：
 
 ```cpp
-#ifndef __BLINK_SECRETS_H__
-#define __BLINK_SECRETS_H__
+#ifndef __BLINK_SECRETS_LOCAL_H__
+#define __BLINK_SECRETS_LOCAL_H__
 #define BLINKER_AUTH_KEY "你的点灯 Secret Key"
 #endif
 ```
 
-> `secrets.h` 不入库；密钥按点灯控制台分配的值填写即可。
+编译时 `secrets.h` 会优先包含 `secrets.local.h`；未配置真实密钥时仍可编译，但设备无法连接点灯云。
 
 ### 3. 同步本地库并编译
 
@@ -144,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File tools\sync_libs.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
 
-推送到 GitHub 后，`.github/workflows/ci.yml` 会自动安装 ESP32 core 2.0.9 与 Blinker，生成占位密钥并编译固件，确保仓库代码始终可构建。
+推送到 GitHub 后，`.github/workflows/ci.yml` 会自动安装 ESP32 core 2.0.9 与 Blinker，使用仓库中的 `****` 模板编译固件，确保仓库代码始终可构建。
 
 ## 架构说明
 
@@ -159,10 +160,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 ## 安全注意事项
 
-- `secrets.h` 已加入 `.gitignore`，请勿提交真实密钥
+- `secrets.local.h` 已加入 `.gitignore`；仓库只提交 `****` 模板
+- 请勿把真实密钥写入 `secrets.h` 后提交
 - 配网热点为开放热点（无密码）；仅在未配网或长按进入时开启，10 分钟无操作自动退出
 - 配网页面保存接口仅接受 POST，并对 SSID 做转义
-- 设备密钥固定保存在本地 `secrets.h`，请勿提交或外传
+- 设备密钥固定保存在本地 `secrets.local.h`，请勿提交或外传
 
 ## 常见问题
 

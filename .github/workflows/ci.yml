@@ -21,15 +21,6 @@ jobs:
       - name: Install Blinker 0.3.10230510
         run: arduino-cli lib install "Blinker@0.3.10230510"
 
-      - name: Create CI secrets.h
-        run: |
-          cat > secrets.h <<'EOF'
-          #ifndef __BLINK_SECRETS_H__
-          #define __BLINK_SECRETS_H__
-          #define BLINKER_AUTH_KEY "ci-placeholder"
-          #endif
-          EOF
-
       - name: Compile firmware
         run: |
           arduino-cli compile \

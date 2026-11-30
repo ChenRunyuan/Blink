@@ -1,5 +1,5 @@
-# 本地密钥，禁止入库
-secrets.h
+# 真实密钥配置（secrets.h 模板会入库）
+secrets.local.h
 
 # 构建产物 / IDE 临时文件
 build/
