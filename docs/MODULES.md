@@ -236,6 +236,18 @@ size_t Log_Printf(const char *fmt, ...);
 
 ---
 
+### 3.10 应用层云降级（src/blinker_app.cpp）
+
+职责：在点灯云连续连接失败时保障本地功能可用。
+
+- 每 5 秒（与 Blinker 内部重连间隔一致）记一次失败；连续 5 次后断开云端，切换本地独立模式。
+- 本地模式下不调用 `Blinker.run()`，LED/按键/蜂鸣器/串口命令照常运行。
+- 每 5 分钟发起一次云端重连；ESP32 使用一次性后台任务执行连接，不阻塞本地业务。
+- 重连成功立即恢复云端协同，并补发当前 LED 状态；失败则继续保持本地模式。
+- 关键日志：失败计数、模式切换、重连尝试与结果。
+
+---
+
 ## 4. 本次解耦改动清单
 
 ### 4.1 移除的“自注册”接口
@@ -319,7 +331,7 @@ void loop()  { Led_Tick(); }
 | --- | --- |
 | 11 个库联合编译链接 | 通过（BlinkConfig/Log/LoopSched/Led/Key/Buzzer/Uart/Cmd/TimeFmt/WiFiStore/WiFi） |
 | 全部库示例 | 全部通过 |
-| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,154,057 B（88%），RAM 55,468 B（16%） |
+| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,155,597 B（88%），RAM 55,492 B（16%） |
 | GitHub Actions 固件编译 | 已接入，Push/PR 自动执行 |
 
 ### 关于 ESP32 core 版本（重要）

@@ -77,6 +77,8 @@ static bool cmd_status(const CmdLine_t *cmd)
     Serial.print("点灯云: ");
     if (!BlinkerApp_IsReady())
         Serial.println("未启动（无 WiFi 配置或尚未连上 WiFi）");
+    else if (BlinkerApp_IsLocalMode())
+        Serial.println("本地独立模式（云端降级，每 5 分钟后台重连）");
     else if (BlinkerApp_IsConnected())
         Serial.println("已连接");
     else
@@ -455,6 +457,8 @@ static bool cmd_blinker(const CmdLine_t *cmd)
     Serial.print("点灯云: ");
     if (!BlinkerApp_IsReady())
         Serial.println("未启动");
+    else if (BlinkerApp_IsLocalMode())
+        Serial.println("本地独立模式（云端降级，每 5 分钟后台重连）");
     else if (BlinkerApp_IsConnected())
         Serial.println("已连接");
     else

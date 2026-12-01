@@ -11,7 +11,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 - **LED 状态机**：上电自检、配网、连接中、连接失败、云端在线、手动开关
 - **按键交互**：按下提示音、短按开关灯、长按重新配网、双击上报点灯 App
 - **串口命令**：状态查看、LED/蜂鸣器控制、WiFi 扫描与串口配网、重启
-- **点灯云**：WiFi 连上后自动接入，支持 App 开关灯与按键事件通知
+- **点灯云**：WiFi 连上后自动接入，支持 App 开关灯与按键事件通知；连续 5 次连接失败自动降级本地模式，每 5 分钟后台静默重连，成功后无缝恢复
 - **持续集成**：GitHub Actions 自动编译固件，防止版本漂移
 
 ## 目录结构
@@ -129,7 +129,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Profile
 | `wifiscan` | 扫描附近 WiFi（两段式，避免阻塞） |
 | `wifiset,SSID,密码` | 串口新增或更新 WiFi，例如 `wifiset,MyWiFi,12345678` |
 | `wifidel,SSID` | 删除一组已保存的 WiFi |
-| `blinker` | 查看点灯云连接状态 |
+| `blinker` | 查看点灯云连接状态（含本地独立模式） |
 | `reboot` | 重启设备 |
 
 ## 构建与验证

@@ -25,6 +25,11 @@
 
 #include <Blinker.h>
 
+#if defined(ESP32)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 #include "blinker_app.h"
 #include "wifi_manager.h"
 #include "led.h"
@@ -43,6 +48,119 @@ static BlinkerButton s_buzzer_btn(s_buzzer_widget);
 static bool s_started = false;            // 是否已调用 Blinker.begin
 static bool s_led_sync_pending = false;   // 是否有 LED 状态待同步到 App
 static bool s_cloud_logged = false;       // 是否已经打印过“云端连接成功”
+
+/* ==================== 云端降级/重连状态 ==================== */
+
+#define CLOUD_FAIL_LIMIT              5               // 连续失败达到 5 次切本地模式
+#define CLOUD_FAIL_WINDOW_MS          5000UL          // 与 Blinker 内部重连间隔一致
+#define CLOUD_RECONNECT_INTERVAL_MS   (5UL * 60UL * 1000UL) // 本地模式每 5 分钟重试
+#define CLOUD_RETRY_TASK_STACK        8192            // 后台重连任务栈（ESP32）
+
+static bool     s_local_mode = false;      // 是否处于本地独立模式
+static uint8_t  s_fail_count = 0;          // 连续云端连接失败次数
+static uint32_t s_fail_window_start = 0;   // 当前失败计数窗口起点
+static uint32_t s_next_retry_ms = 0;       // 下次云端重连时刻
+static uint32_t s_retry_attempts = 0;      // 本地模式下的重连尝试次数
+
+#if defined(ESP32)
+enum {
+    CLOUD_RETRY_IDLE = 0,
+    CLOUD_RETRY_RUNNING,
+    CLOUD_RETRY_OK,
+    CLOUD_RETRY_FAIL
+};
+
+static volatile uint8_t s_retry_state = CLOUD_RETRY_IDLE;
+static TaskHandle_t s_retry_task = NULL;
+
+/**
+ * @brief 后台重连任务：只做一次 MQTT 连接尝试，避免阻塞本地业务
+ */
+static void cloudRetryTask(void *arg)
+{
+    (void)arg;
+    bool ok = Blinker.connect() && Blinker.mConnected();
+    s_retry_state = ok ? CLOUD_RETRY_OK : CLOUD_RETRY_FAIL;
+    s_retry_task = NULL;
+    vTaskDelete(NULL);
+}
+#endif
+
+/**
+ * @brief 进入本地独立模式：断开云端，安排 5 分钟后首次重连
+ */
+static void cloud_enter_local_mode(void)
+{
+    s_local_mode = true;
+    s_cloud_logged = false;
+    s_retry_attempts = 0;
+    s_next_retry_ms = millis() + CLOUD_RECONNECT_INTERVAL_MS;
+
+    Blinker.disconnect();
+
+    LOG_E("[blinker] 连续云端连接失败 %u 次，切换本地独立模式；%u 分钟后自动重连",
+          (unsigned)s_fail_count, (unsigned)(CLOUD_RECONNECT_INTERVAL_MS / 60000UL));
+}
+
+/**
+ * @brief 云端重连成功：切回云端协同模式，并安排一次 LED 状态同步
+ */
+static void cloud_recover(void)
+{
+    s_local_mode = false;
+    s_fail_count = 0;
+    s_fail_window_start = millis();
+    s_cloud_logged = false;
+    s_led_sync_pending = true;
+
+    LOG_I("[blinker] 云端重连成功（第 %u 次尝试），切回云端协同模式",
+          (unsigned)s_retry_attempts);
+}
+
+/**
+ * @brief 云端重连失败：保持本地模式，安排下一次重试
+ */
+static void cloud_retry_failed(void)
+{
+    s_next_retry_ms = millis() + CLOUD_RECONNECT_INTERVAL_MS;
+    LOG_W("[blinker] 云端重连失败（第 %u 次尝试），继续保持本地模式，%u 分钟后重试",
+          (unsigned)s_retry_attempts, (unsigned)(CLOUD_RECONNECT_INTERVAL_MS / 60000UL));
+}
+
+/**
+ * @brief 发起一次云端重连；ESP32 用一次性任务执行，避免阻塞本地业务
+ */
+static void cloud_start_retry(void)
+{
+    s_next_retry_ms = millis() + CLOUD_RECONNECT_INTERVAL_MS;
+
+    if (!wifi_is_connected())
+    {
+        LOG_W("[blinker] 本地模式：WiFi 未连接，跳过本次云端重连");
+        return;
+    }
+
+    s_retry_attempts++;
+    LOG_I("[blinker] 本地模式：发起第 %u 次云端重连尝试", (unsigned)s_retry_attempts);
+
+#if defined(ESP32)
+    if (s_retry_state == CLOUD_RETRY_RUNNING) return;
+
+    s_retry_state = CLOUD_RETRY_RUNNING;
+    s_retry_task = NULL;
+    if (xTaskCreate(cloudRetryTask, "cloudRetry", CLOUD_RETRY_TASK_STACK, NULL, 1,
+                    &s_retry_task) != pdPASS)
+    {
+        s_retry_state = CLOUD_RETRY_IDLE;
+        LOG_E("[blinker] 创建云端重连任务失败，%u 分钟后重试",
+              (unsigned)(CLOUD_RECONNECT_INTERVAL_MS / 60000UL));
+    }
+#else
+    bool ok = Blinker.connect() && Blinker.mConnected();
+    if (ok) cloud_recover();
+    else    cloud_retry_failed();
+#endif
+}
 
 /* ==================== 内部辅助函数 ==================== */
 
@@ -129,14 +247,77 @@ void BlinkerApp_Task(void)
         s_led_btn.attach(blinker_led_callback);
         s_buzzer_btn.attach(blinker_buzzer_callback);
         s_started = true;
+        s_local_mode = false;
+        s_fail_count = 0;
+        s_fail_window_start = millis();
         s_led_sync_pending = true;   // 云端连接后补发一次当前 LED 状态
 
         LOG_I("[blinker] Blinker 已启动，正在连接云端");
     }
 
+    // 本地独立模式：不调用 Blinker.run()，仅按定时器在后台尝试重连。
+    if (s_local_mode)
+    {
+#if defined(ESP32)
+        if (s_retry_state == CLOUD_RETRY_RUNNING) return;
+        if (s_retry_task != NULL) return;
+
+        if (s_retry_state == CLOUD_RETRY_OK)
+        {
+            s_retry_state = CLOUD_RETRY_IDLE;
+            cloud_recover();
+            return;
+        }
+        if (s_retry_state == CLOUD_RETRY_FAIL)
+        {
+            s_retry_state = CLOUD_RETRY_IDLE;
+            cloud_retry_failed();
+            return;
+        }
+#endif
+
+        if ((int32_t)(millis() - s_next_retry_ms) >= 0)
+        {
+            cloud_start_retry();
+        }
+        return;
+    }
+
     Blinker.run();
 
     bool cloud_connected = Blinker.mConnected();
+
+    // 连续失败计数：每 5 秒（与 Blinker 内部重连间隔一致）记一次失败
+    if (cloud_connected)
+    {
+        if (s_fail_count > 0)
+        {
+            LOG_I("[blinker] 云端连接已恢复，连续失败计数清零（之前 %u 次）",
+                  (unsigned)s_fail_count);
+        }
+        s_fail_count = 0;
+        s_fail_window_start = millis();
+    }
+    else if (wifi_is_connected())
+    {
+        if ((uint32_t)(millis() - s_fail_window_start) >= CLOUD_FAIL_WINDOW_MS)
+        {
+            s_fail_window_start = millis();
+            s_fail_count++;
+            LOG_W("[blinker] 云端连接失败，连续 %u/%u 次",
+                  (unsigned)s_fail_count, (unsigned)CLOUD_FAIL_LIMIT);
+
+            if (s_fail_count >= CLOUD_FAIL_LIMIT)
+            {
+                cloud_enter_local_mode();
+                return;
+            }
+        }
+    }
+    else
+    {
+        s_fail_window_start = millis();   // WiFi 本身未连接，不计入云端失败
+    }
 
     // 只有真正拿到云端连接后才打印“连接成功”，避免和 LED 状态日志顺序冲突。
     if (cloud_connected && !s_cloud_logged)
@@ -161,16 +342,17 @@ void BlinkerApp_Task(void)
 
 /**
  * @brief 初始化点灯云接入（读取 WiFi 配置、注册主循环任务）
- * @details 没有已保存 WiFi 时不启动 Blinker；配网完成并重启后会自动接入。
+ * @details 配网模式下不启动 Blinker；有保存记录时等待扫描选择网络后再接入。
  * @author cry
  * @date 2026-11-29
- * @version 1.0
+ * @version 1.1
  */
 void BlinkerApp_Init(void)
 {
-    if (Wifi_GetSsid()[0] == '\0')
+    // 配网模式下不启动；有保存记录时 Wifi_Init 会在后台扫描，扫描完成后再启动 Blinker
+    if (Wifi_IsConfigMode())
     {
-        LOG_I("[blinker] 尚未配网，暂不启动；配网完成并重启后自动接入");
+        LOG_I("[blinker] 当前处于配网模式，暂不启动；配网完成并重启后自动接入");
     }
 }
 
@@ -195,7 +377,16 @@ bool BlinkerApp_IsReady(void)
  */
 bool BlinkerApp_IsConnected(void)
 {
-    return s_started && Blinker.mConnected();
+    return s_started && !s_local_mode && Blinker.mConnected();
+}
+
+/**
+ * @brief 是否处于本地独立模式
+ * @return 已降级到本地模式返回 true
+ */
+bool BlinkerApp_IsLocalMode(void)
+{
+    return s_local_mode;
 }
 
 /**
@@ -208,7 +399,7 @@ bool BlinkerApp_IsConnected(void)
  */
 void BlinkerApp_NotifyKeyEvent(const char *evt)
 {
-    if (evt == NULL || !s_started) return;
+    if (evt == NULL || !s_started || s_local_mode) return;
 
     char msg[64];
     snprintf(msg, sizeof(msg), "按键：%s", evt);
@@ -228,7 +419,7 @@ void BlinkerApp_NotifyLedState(bool on)
 {
     s_led_sync_pending = true;
 
-    if (!s_started) return;
+    if (!s_started || s_local_mode) return;
 
     if (Blinker.mConnected())
     {

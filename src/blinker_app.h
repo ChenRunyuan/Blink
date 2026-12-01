@@ -12,7 +12,7 @@
  *     - 按键事件     ：物理按键的短按/长按/双击经 Blinker.notify 上报
  *
  *   由 init.cpp 调用 BlinkerApp_Init 并登记 BlinkerApp_Task；
- *   不依赖 FreeRTOS，可直接用于 ESP8266 / ESP32。
+ *   主流程不依赖 FreeRTOS；ESP32 的本地模式定时重连使用一次性后台任务，避免阻塞本地业务。
  *   依赖 config.h。
  */
 #ifndef __BLINKER_APP_H__
@@ -50,6 +50,9 @@ bool BlinkerApp_IsReady(void);
 
 /** 云端是否已真正连接（已 begin 且底层 MQTT 连接成功） */
 bool BlinkerApp_IsConnected(void);
+
+/** 是否处于本地独立模式（连续云端连接失败后降级，定时后台重连） */
+bool BlinkerApp_IsLocalMode(void);
 
 /** 上报物理按键事件（如 "短按" / "长按" / "双击"），未启动时静默忽略 */
 void BlinkerApp_NotifyKeyEvent(const char *evt);
