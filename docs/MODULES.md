@@ -3,11 +3,12 @@
 本文档描述解耦重构后的模块边界、依赖关系、公开接口与移植方式。重构目标：
 
 - 单一职责：硬件/协议模块只做自己的事，不负责调度、不负责日志输出。
-- 依赖倒置：调度器由应用层使用；日志/业务策略由应用层实现。
-- 可独立移植：任意单个模块库复制到其他工程，只需调用它的 `Init` + `Tick` 即可运行。
+- 依赖倒置：调度器由应用层使用；日志/业务策略由应用层实现；**硬件引脚与电平由外部配置注入，库内不含固定接线**。
+- 可独立移植：任意单个模块库复制到其他工程，只需调用它的 `Init`（传入引脚等配置）+ `Tick` 即可运行。
 - 当前行为：配网热点为开放热点（无密码），10 分钟无操作自动退出；密钥在 `secrets.h` 中配置（仓库内为 `****`，下载后替换）。
+- 硬件与 App 映射统一在根目录 `device_config.h` 中配置，详见 [CONFIG.md](CONFIG.md)。
 
-> 文档状态：最终版本（2026-11-30），与当前 `master` 代码一致。
+> 文档状态：最终版本（2026-12-01），与当前 `master` 代码一致。
 
 ---
 
@@ -19,6 +20,7 @@
 Blink/
 ├─ Blink.ino                 # Arduino 入口
 ├─ secrets.h                 # 点灯 Key（仓库内为 ****，下载后替换）
+├─ device_config.h           # 硬件引脚/电平/按键阈值/App 控件映射（统一外部配置）
 ├─ src/                      # 应用层与组合根
 ├─ libs/                     # 11 个可复用库
 ├─ tools/                    # 构建与库同步脚本
@@ -57,6 +59,7 @@ Blink/
 2. **功能模块不包含业务日志**。需要日志时通过事件钩子/返回值把信息交给应用层。
 3. **模块之间只通过公开头文件交互**，不访问彼此的内部静态变量。
 4. 应用层是唯一的“组合根”（composition root）：统一完成初始化、任务注册、日志接线。
+5. **硬件库不含任何具体引脚/电平定义**：`Led_Attach` / `Key_Attach` / `Buzzer_Attach` 的参数由 `device_config.h` 提供，改接线只需改配置。
 
 ---
 
@@ -70,10 +73,10 @@ Blink/
 | BlinkLog | Arduino.h | 公共日志组件，仅应用层/需要日志的模块使用 |
 | BlinkLoopSched | Arduino.h | 公共调度组件，仅应用层使用 |
 | BlinkTimeFmt | Arduino.h、time.h | 网络状态通过 `TimeFmtNetworkReadyFn` 注入，无 WiFi 依赖 |
-| BlinkLed | Arduino.h、math.h | **无调度器、无日志依赖** |
-| BlinkKey | Arduino.h | **无调度器依赖** |
-| BlinkBuzzer | Arduino.h | **无调度器依赖** |
-| BlinkUart | Arduino.h、string.h | **无调度器、无 cmd 依赖**，行处理函数由外部注入 |
+| BlinkLed | Arduino.h、math.h | **多实例、无调度器、无日志、无固定引脚**，引脚/点亮电平由 `Led_Attach` 传入 |
+| BlinkKey | Arduino.h | **多实例、无调度器、无固定引脚**，引脚/电平/按键阈值由 `Key_Attach` 传入 |
+| BlinkBuzzer | Arduino.h | **多实例、无调度器、无固定引脚**，引脚/极性/时长由 `Buzzer_Attach` 传入 |
+| BlinkUart | Arduino.h、string.h | **多实例、无调度器、无 cmd 依赖**，串口对象与行处理函数由外部注入 |
 | BlinkCmd | BlinkConfig | 只做文本解析/分发，无业务含义 |
 | BlinkWiFiStore | BlinkConfig、BlinkLog | 存储格式与平台介质分离（`wifi_store_port`） |
 | BlinkWiFi | BlinkConfig、BlinkLog、BlinkWiFiStore、WiFi、WebServer、DNSServer | 配网/连接/自愈，无调度器依赖 |
@@ -96,64 +99,69 @@ Blink/
 
 ### 3.1 BlinkLed
 
-职责：只负责“怎么亮”，不判断 WiFi/云端状态。
+职责：只负责“怎么亮”，不判断 WiFi/云端状态；**多实例句柄**，每路 LED 一个 `LedHandle`。
 
 ```c
-void Led_Init(void);                        // 配置 GPIO 并启动上电自检
-void Led_Tick(void);                        // 每轮 loop 调用，推进灯效
-void Led_SetEventHook(LedEventHook hook);   // 可选：注入事件回调（日志由外部实现）
-bool Led_SetPattern(LedPattern_t pattern);  // 切换灯效
-void Led_ManualSet(bool on);                // 手动接管：常亮/常灭
-bool Led_ManualToggle(void);                // 翻转并接管
-void Led_ManualRelease(void);               // 释放接管
-bool Led_IsManual(void);                    // 是否手动接管
-bool Led_IsOn(void);                        // 手动接管时的逻辑开关状态
-bool Led_IsBooting(void);                   // 是否仍在自检
+void Led_Attach(LedHandle *led, uint8_t pin, uint8_t activeLevel); // 绑定引脚/点亮电平
+void Led_Tick(LedHandle *led);              // 每轮 loop 调用，推进灯效
+void Led_SetEventHook(LedHandle *led, LedEventHook hook); // 可选事件回调
+bool Led_SetPattern(LedHandle *led, LedPattern_t pattern); // 切换灯效
+void Led_ManualSet(LedHandle *led, bool on);  // 手动接管：常亮/常灭
+bool Led_ManualToggle(LedHandle *led);        // 翻转并接管
+void Led_ManualRelease(LedHandle *led);       // 释放接管
+bool Led_IsManual(const LedHandle *led);      // 是否手动接管
+bool Led_IsOn(const LedHandle *led);          // 手动接管时的逻辑开关状态
+bool Led_IsBooting(const LedHandle *led);     // 是否仍在自检
 ```
 
 事件类型：`LED_EVENT_BOOT_START / BOOT_DONE / MANUAL_ON / MANUAL_OFF`。
 
-使用方式：
+使用方式（多路 LED 时定义多个句柄即可）：
 
 ```cpp
-void setup() { Led_Init(); }
-void loop()  { Led_Tick(); }
+static LedHandle s_led1;   // 第二路再加 s_led2 并 Attach 到另一个引脚
+
+void setup() { Led_Attach(&s_led1, 2, HIGH); }   // 按实际接线填写引脚与点亮电平
+void loop()  { Led_Tick(&s_led1); }
 ```
 
 ### 3.2 BlinkKey
 
-职责：消抖与事件判定，不包含任何业务行为。
+职责：消抖与事件判定，不包含任何业务行为；**多实例句柄**，每个按键一个 `KeyHandle`。
 
 ```c
-void Key_Init(void);                        // 引脚初始化
-void Key_Tick(void);                        // 每轮 loop 调用，扫描并分发事件
-void Key_RegEvent(uint8_t event, KeyEventHandler handler);
+void Key_Attach(KeyHandle *key, uint8_t pin, uint8_t activeLevel, bool usePullup,
+                uint16_t debounceMs, uint16_t longMs, uint16_t doubleMs);
+void Key_Tick(KeyHandle *key);              // 每轮 loop 调用，扫描并分发事件
+void Key_RegEvent(KeyHandle *key, uint8_t event, KeyEventHandler handler);
 ```
 
-事件：`KEY_EVENT_PRESS / SHORT / LONG / DOUBLE`。
+事件：`KEY_EVENT_PRESS / SHORT / LONG / DOUBLE`。多个按键各自注册回调，互不干扰。
 
 ### 3.3 BlinkBuzzer
 
-职责：有源蜂鸣器“响 N 声”的非阻塞相位控制。
+职责：有源蜂鸣器“响 N 声”的非阻塞相位控制；**多实例句柄**，每个蜂鸣器一个 `BuzzerHandle`。
 
 ```c
-void Buzzer_Init(void);                     // 引脚初始化并静音
-void Buzzer_Tick(void);                     // 每轮 loop 调用，推进响/静相位
-void buzzer_beep(unsigned int freq, unsigned int times);
-bool buzzer_is_busy(void);
+void Buzzer_Attach(BuzzerHandle *bz, uint8_t pin, uint8_t onLevel, uint8_t offLevel,
+                   uint16_t onMs, uint16_t offMs);
+void Buzzer_Tick(BuzzerHandle *bz);                    // 每轮 loop 调用，推进响/静相位
+void buzzer_beep(BuzzerHandle *bz, unsigned int freq, unsigned int times);
+bool buzzer_is_busy(const BuzzerHandle *bz);
 ```
 
 `Buzzer_Tick` 空闲时立即返回，因此可以常驻调度表。
 
 ### 3.4 BlinkUart
 
-职责：串口逐行接收，不解析命令、不依赖 cmd。
+职责：串口逐行接收，不解析命令、不依赖 cmd；**多实例句柄**，每个串口一个 `UartHandle`。
 
 ```c
 typedef void (*UartLineHandler)(const char *line);
-void UART_Init(uint32_t baud_rate);
-void UART_SetLineHandler(UartLineHandler handler); // 例如注入 Cmd_Dispatch
-void UART_Tick(void);                              // 每轮 loop 调用
+typedef struct UartHandle { HardwareSerial *serial; ... } UartHandle;
+void UART_Attach(UartHandle *uart, HardwareSerial *serial, uint32_t baudRate);
+void UART_SetLineHandler(UartHandle *uart, UartLineHandler handler); // 例如注入 Cmd_Dispatch
+void UART_Tick(UartHandle *uart);            // 每轮 loop 调用
 ```
 
 ### 3.5 BlinkCmd
@@ -279,19 +287,23 @@ size_t Log_Printf(const char *fmt, ...);
 `userInit()` 中的装配顺序：
 
 ```text
-UART_Init + UART_SetLineHandler(Cmd_Dispatch) + register(UART_Tick)
-AppLed_AttachEvents()            // 先装日志钩子
-Led_Init() + register(Led_Tick)
-Key_Init() + register(Key_Tick)
-Buzzer_Init() + register(Buzzer_Tick)
-register(AppLed_Task) / AppKey_Init() / AppWifiPolicy_Init() + register(AppWifi_Task)
+UART_Attach(&s_debugUart, &Serial, DEV_UART_BAUD) + UART_SetLineHandler(&s_debugUart, Cmd_Dispatch) + register(debugUartTick)
+AppLed_AttachEvents(&s_statusLed)          // 先装日志钩子并绑定状态灯实例
+Led_Attach(&s_statusLed, DEV_LED_PIN, DEV_LED_ACTIVE_LEVEL) + register(statusLedTick)
+Key_Attach(&s_bootKey, DEV_KEY_PIN, ...) + register(bootKeyTick)
+Buzzer_Attach(&s_buzzer, DEV_BUZZER_PIN, ...) + register(buzzerTick)
+register(AppLed_Task) / AppKey_Init(&s_bootKey, &s_statusLed, &s_buzzer)
+AppWifiPolicy_Init(&s_buzzer) + register(AppWifi_Task)
 Wifi_Init() + register(Wifi_Tick)
-BlinkerApp_Init() + register(BlinkerApp_Task)
+BlinkerApp_Init(&s_statusLed, &s_buzzer) + register(BlinkerApp_Task)
 TimeFmt_Init(wifi_is_connected)
-AppCmd_Init()
+AppCmd_Init(&s_statusLed, &s_buzzer)
 ```
 
-`AppLed_AttachEvents()` 必须在 `Led_Init()` 之前调用，否则收不到“上电自检开始”事件。
+`DEV_*` 全部来自根目录 `device_config.h`；实例句柄定义在 `init.cpp`，`Tick` 通过
+`statusLedTick()` / `bootKeyTick()` / `buzzerTick()` 这类无参包装函数注册进调度器。
+`AppLed_AttachEvents(&s_statusLed)` 必须在 `Led_Attach(...)` 之前调用，否则收不到“上电自检开始”事件。
+各配置项含义与取值范围见 [CONFIG.md](CONFIG.md)。
 
 ---
 
@@ -305,18 +317,20 @@ AppCmd_Init()
 ```cpp
 #include <led.h>
 
-void setup() { Led_Init(); }
-void loop()  { Led_Tick(); }
+static LedHandle s_led;               // 同一工程可定义多个句柄
+
+void setup() { Led_Attach(&s_led, 2, HIGH); }   // 引脚与点亮电平由使用方传入
+void loop()  { Led_Tick(&s_led); }
 ```
 
-3. 如需业务灯效，调用 `Led_SetPattern()`；如需日志，注册 `Led_SetEventHook()`。
+3. 如需业务灯效，调用 `Led_SetPattern(&s_led, ...)`；如需日志，注册 `Led_SetEventHook(&s_led, ...)`。
 4. 不需要 BlinkLoopSched、BlinkLog 或任何其他 Blink 库。
 
 其他模块同理：
 
-- BlinkKey：`Key_Init()` + `Key_Tick()`，可选 `Key_RegEvent()`。
-- BlinkBuzzer：`Buzzer_Init()` + `Buzzer_Tick()`，调用 `buzzer_beep()`。
-- BlinkUart：`UART_Init()` + `UART_SetLineHandler()` + `UART_Tick()`。
+- BlinkKey：`Key_Attach(&key, pin, activeLevel, usePullup, debounceMs, longMs, doubleMs)` + `Key_Tick(&key)`，可选 `Key_RegEvent(&key, ...)`。
+- BlinkBuzzer：`Buzzer_Attach(&bz, pin, onLevel, offLevel, onMs, offMs)` + `Buzzer_Tick(&bz)`，调用 `buzzer_beep(&bz, ...)`。
+- BlinkUart：`UART_Attach(&uart, &Serial, baud)` + `UART_SetLineHandler(&uart, ...)` + `UART_Tick(&uart)`，可绑定 Serial1/Serial2。
 - BlinkCmd：直接 `Cmd_Register()` / `Cmd_Dispatch()`。
 - BlinkWiFi：`Wifi_Init()` + `Wifi_Tick()`；需要持久化时同时携带 BlinkWiFiStore（及其依赖 BlinkConfig、BlinkLog）。
 - BlinkTimeFmt：`TimeFmt_Init(cb)` + `TimeFmt_FormatUptime()`。
@@ -330,8 +344,8 @@ void loop()  { Led_Tick(); }
 | 验证项 | 结果 |
 | --- | --- |
 | 11 个库联合编译链接 | 通过（BlinkConfig/Log/LoopSched/Led/Key/Buzzer/Uart/Cmd/TimeFmt/WiFiStore/WiFi） |
-| 全部库示例 | 全部通过 |
-| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,155,597 B（88%），RAM 55,492 B（16%） |
+| 全部库示例 | 通过（LedDemo / KeyDemo / BuzzerDemo 已按新接口改为外部传入引脚后重新编译） |
+| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,156,101 B（88%），RAM 55,556 B（16%） |
 | GitHub Actions 固件编译 | 已接入，Push/PR 自动执行 |
 
 ### 关于 ESP32 core 版本（重要）

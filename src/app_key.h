@@ -8,12 +8,16 @@
 #ifndef __APP_KEY_H__
 #define __APP_KEY_H__
 
+#include "key.h"
+#include "led.h"
+#include "buzzer.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** @brief 注册按键事件回调（在 Key_Init 之后调用） */
-void AppKey_Init(void);
+/** @brief 注册 BOOT 按键事件回调（key=按键实例，led=状态灯实例，buzzer=提示音实例） */
+void AppKey_Init(KeyHandle *key, LedHandle *led, BuzzerHandle *buzzer);
 
 #ifdef __cplusplus
 }

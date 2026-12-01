@@ -19,6 +19,8 @@
 
 #include <Arduino.h>
 
+#include "../device_config.h"   // 硬件引脚/电平/按键阈值/App 控件映射（统一外部配置）
+
 #include "loop_sched.h"
 #include "cmd.h"
 #include "Log.h"
@@ -35,6 +37,20 @@
 #include "app_wifi.h"
 #include "app_cmd.h"
 #include "app_led.h"
+
+/* ==================== 设备实例（多实例） ====================
+ * 每路 LED / 按键各定义一个句柄；新增第二路时在这里再加一个句柄，
+ * 并在 userInit() 中 Attach + 注册对应的 Tick 包装函数即可，无需改库。
+ */
+static LedHandle s_statusLed;   // 状态灯（WiFi/云端指示）
+static KeyHandle s_bootKey;     // BOOT 按键
+static BuzzerHandle s_buzzer;   // 提示音蜂鸣器
+static UartHandle s_debugUart;  // 调试串口（Serial）
+
+static void statusLedTick(void)   { Led_Tick(&s_statusLed); }
+static void bootKeyTick(void)     { Key_Tick(&s_bootKey); }
+static void buzzerTick(void)      { Buzzer_Tick(&s_buzzer); }
+static void debugUartTick(void)   { UART_Tick(&s_debugUart); }
 
 /**
  * @brief 把一个模块的 Tick 函数登记到主循环调度器
@@ -64,37 +80,39 @@ static void registerTask(const char *name, LoopCallBack fn)
  */
 void userInit(void)
 {
-    /* ---- 串口：初始化 + 注入命令分发器 + 登记轮询任务 ---- */
-    UART_Init(115200);
-    UART_SetLineHandler(Cmd_Dispatch);      // uart 不再直接依赖 cmd，由应用层注入
-    registerTask("UART_Task", UART_Tick);
+    /* ---- 串口：绑定调试串口 + 注入命令分发器 + 登记轮询任务 ---- */
+    UART_Attach(&s_debugUart, &Serial, DEV_UART_BAUD);
+    UART_SetLineHandler(&s_debugUart, Cmd_Dispatch); // uart 不再直接依赖 cmd，由应用层注入
+    registerTask("UART_Task", debugUartTick);
 
-    /* ---- LED：先装日志钩子，再初始化（自检开始日志属于应用层） ---- */
-    AppLed_AttachEvents();
-    Led_Init();
-    registerTask("ledStatusTask", Led_Tick);
+    /* ---- LED：先装日志钩子，再按外部配置绑定状态灯实例 ---- */
+    AppLed_AttachEvents(&s_statusLed);
+    Led_Attach(&s_statusLed, DEV_LED_PIN, DEV_LED_ACTIVE_LEVEL);
+    registerTask("ledStatusTask", statusLedTick);
 
-    /* ---- 按键：初始化 + 登记扫描任务 ---- */
-    Key_Init();
-    registerTask("keyTask", Key_Tick);
+    /* ---- 按键：按外部配置绑定 BOOT 按键实例 ---- */
+    Key_Attach(&s_bootKey, DEV_KEY_PIN, DEV_KEY_ACTIVE_LEVEL, DEV_KEY_USE_PULLUP != 0,
+               DEV_KEY_DEBOUNCE_MS, DEV_KEY_LONG_MS, DEV_KEY_DOUBLE_MS);
+    registerTask("keyTask", bootKeyTick);
 
-    /* ---- 蜂鸣器：初始化 + 常驻相位推进任务（空闲时立即返回） ---- */
-    Buzzer_Init();
-    registerTask("buzzerLoopTask", Buzzer_Tick);
+    /* ---- 蜂鸣器：按外部配置绑定实例 + 常驻相位推进任务（空闲时立即返回） ---- */
+    Buzzer_Attach(&s_buzzer, DEV_BUZZER_PIN, DEV_BUZZER_ON_LEVEL, DEV_BUZZER_OFF_LEVEL,
+                  DEV_BUZZER_ON_MS, DEV_BUZZER_OFF_MS);
+    registerTask("buzzerLoopTask", buzzerTick);
 
     /* ---- 业务策略装配 ---- */
     registerTask("appLedStatus", AppLed_Task);   // LED 状态决策任务
-    AppKey_Init();                          // 按键业务：按下响声/短按 LED/长按配网/双击上报
-    AppWifiPolicy_Init();                   // WiFi 提示音钩子：连上响 3 声
+    AppKey_Init(&s_bootKey, &s_statusLed, &s_buzzer); // 按键业务：按下响声/短按 LED/长按配网/双击上报
+    AppWifiPolicy_Init(&s_buzzer);          // WiFi 提示音钩子：连上响 3 声
     registerTask("wifiStatusBeep", AppWifi_Task); // 未连接时每 3 秒提示
 
     /* ---- WiFi：初始化 + 登记后台推进任务 ---- */
     Wifi_Init();
     registerTask("wifiTask", Wifi_Tick);
 
-    BlinkerApp_Init();                      // 点灯云：读取连接前提（不注册任务）
+    BlinkerApp_Init(&s_statusLed, &s_buzzer); // 点灯云：保存状态灯/蜂鸣器实例（不注册任务）
     registerTask("blinkerTask", BlinkerApp_Task);
     TimeFmt_Init(wifi_is_connected);        // 时间：启动 SNTP（UTC+8），网络状态由调用方注入
 
-    AppCmd_Init();                          // 串口指令：status/led/buzzer/wifi/wifiscan/wifiset...
+    AppCmd_Init(&s_statusLed, &s_buzzer);   // 串口指令：status/led/buzzer/wifi/wifiscan/wifiset...
 }

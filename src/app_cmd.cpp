@@ -20,6 +20,9 @@
 #include "blinker_app.h"
 #include "time_fmt.h"
 
+static LedHandle *s_led = NULL;         // 状态灯实例（由 AppCmd_Init 注入）
+static BuzzerHandle *s_buzzer = NULL;   // 蜂鸣器实例（由 AppCmd_Init 注入）
+
 /**
  * @brief status：打印当前运行状态（WiFi、云端、LED、内存、运行时间）
  * @param cmd 已解析命令（本命令不使用参数）
@@ -85,7 +88,7 @@ static bool cmd_status(const CmdLine_t *cmd)
         Serial.println("已启动但云端未连接");
 
     Serial.print("LED: ");
-    if (Led_IsManual())
+    if (Led_IsManual(s_led))
         Serial.println("手动接管（常亮/常灭）");
     else
         Serial.println("自动状态灯（自检/配网/WiFi/云端）");
@@ -111,14 +114,14 @@ static bool cmd_led(const CmdLine_t *cmd)
     if (!cmd->hasArg)
     {
         Serial.print("LED 当前模式: ");
-        Serial.println(Led_IsManual() ? "手动接管" : "自动状态灯");
+        Serial.println(Led_IsManual(s_led) ? "手动接管" : "自动状态灯");
         Serial.println("用法: led on | led off | led toggle");
         return true;
     }
 
     if (Cmd_NameEq(cmd->arg, "ON") || Cmd_NameEq(cmd->arg, "1"))
     {
-        Led_ManualSet(true);
+        Led_ManualSet(s_led, true);
         BlinkerApp_NotifyLedState(true);
         Serial.println("LED -> 常亮（手动接管）");
         return true;
@@ -126,7 +129,7 @@ static bool cmd_led(const CmdLine_t *cmd)
 
     if (Cmd_NameEq(cmd->arg, "OFF") || Cmd_NameEq(cmd->arg, "0"))
     {
-        Led_ManualSet(false);
+        Led_ManualSet(s_led, false);
         BlinkerApp_NotifyLedState(false);
         Serial.println("LED -> 常灭（手动接管）");
         return true;
@@ -134,7 +137,7 @@ static bool cmd_led(const CmdLine_t *cmd)
 
     if (Cmd_NameEq(cmd->arg, "TOGGLE"))
     {
-        bool on = Led_ManualToggle();
+        bool on = Led_ManualToggle(s_led);
         BlinkerApp_NotifyLedState(on);
         Serial.print("LED -> ");
         Serial.println(on ? "常亮（手动接管）" : "常灭（手动接管）");
@@ -159,7 +162,7 @@ static bool cmd_buzzer(const CmdLine_t *cmd)
     if (times < 1) times = 1;
     if (times > 5) times = 5;
 
-    buzzer_beep(2000, (unsigned int)times);
+    buzzer_beep(s_buzzer, 2000, (unsigned int)times);
 
     Serial.print("蜂鸣器: 响 ");
     Serial.print(times);
@@ -500,8 +503,11 @@ static void registerCmd(const char *name, CmdHandler_t handler, const char *desc
         LOG_E("[cmd] 注册命令 %s 失败（表满或参数无效）", name);
 }
 
-void AppCmd_Init(void)
+void AppCmd_Init(LedHandle *led, BuzzerHandle *buzzer)
 {
+    s_led    = led;
+    s_buzzer = buzzer;
+
     registerCmd("status",   cmd_status,   "查看 WiFi/云端/LED/内存/运行时间");
     registerCmd("led",      cmd_led,      "控制 LED: led on|off|toggle");
     registerCmd("buzzer",   cmd_buzzer,   "蜂鸣器响 N 声: buzzer [1-5]");

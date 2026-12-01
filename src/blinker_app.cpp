@@ -37,8 +37,11 @@
 #include "Log.h"
 
 // BlinkerButton 构造函数需要可写 char*，故用数组而不是字符串字面量
-static char s_led_widget[]    = BLINKER_LED_WIDGET;
-static char s_buzzer_widget[] = BLINKER_BUZZER_WIDGET;
+static char s_led_widget[]    = DEV_APP_LED_WIDGET;
+static char s_buzzer_widget[] = DEV_APP_BUZZER_WIDGET;
+
+static LedHandle *s_led = NULL;         // 状态灯实例（由 BlinkerApp_Init 注入）
+static BuzzerHandle *s_buzzer = NULL;   // 蜂鸣器实例（由 BlinkerApp_Init 注入）
 
 static BlinkerButton s_led_btn(s_led_widget);
 static BlinkerButton s_buzzer_btn(s_buzzer_widget);
@@ -175,7 +178,7 @@ static void cloud_start_retry(void)
 static void blinker_led_apply(bool on)
 {
     s_led_sync_pending = false; // App 主动控制，App 自身状态已一致
-    Led_ManualSet(on);
+    Led_ManualSet(s_led, on);
 }
 
 /**
@@ -192,10 +195,10 @@ static void blinker_led_callback(const String &state)
     else if (state == BLINKER_CMD_OFF)
         blinker_led_apply(false);
     else
-        blinker_led_apply(!Led_IsOn());
+        blinker_led_apply(!Led_IsOn(s_led));
 
-    s_led_btn.print(Led_IsOn() ? BLINKER_CMD_ON : BLINKER_CMD_OFF);
-    LOG_I("[blinker] App 控制 LED: %s", Led_IsOn() ? "开" : "关");
+    s_led_btn.print(Led_IsOn(s_led) ? BLINKER_CMD_ON : BLINKER_CMD_OFF);
+    LOG_I("[blinker] App 控制 LED: %s", Led_IsOn(s_led) ? "开" : "关");
 }
 
 /**
@@ -208,7 +211,7 @@ static void blinker_led_callback(const String &state)
 static void blinker_buzzer_callback(const String &state)
 {
     (void)state;
-    buzzer_beep(2000, 1);
+    buzzer_beep(s_buzzer, 2000, 1);
     Blinker.notify("蜂鸣器：响一声");
     LOG_I("[blinker] App 控制蜂鸣器: 响一声");
 }
@@ -333,7 +336,7 @@ void BlinkerApp_Task(void)
     /* 云端刚连上时，把物理按键改过的 LED 状态补发给 App */
     if (s_led_sync_pending && cloud_connected)
     {
-        bool on = Led_IsOn();
+        bool on = Led_IsOn(s_led);
         s_led_btn.print(on ? BLINKER_CMD_ON : BLINKER_CMD_OFF);
         s_led_sync_pending = false;
         LOG_I("[blinker] 已同步 LED 状态到 App: %s", on ? "开" : "关");
@@ -341,14 +344,18 @@ void BlinkerApp_Task(void)
 }
 
 /**
- * @brief 初始化点灯云接入（读取 WiFi 配置、注册主循环任务）
- * @details 配网模式下不启动 Blinker；有保存记录时等待扫描选择网络后再接入。
+ * @brief 初始化点灯云接入（保存状态灯/蜂鸣器实例；配网模式下不启动）
+ * @param led 状态灯实例（App 开关灯时操作它）
+ * @param buzzer 蜂鸣器实例（App 蜂鸣器按钮使用）
  * @author cry
- * @date 2026-11-29
- * @version 1.1
+ * @date 2026-12-01
+ * @version 1.3
  */
-void BlinkerApp_Init(void)
+void BlinkerApp_Init(LedHandle *led, BuzzerHandle *buzzer)
 {
+    s_led    = led;
+    s_buzzer = buzzer;
+
     // 配网模式下不启动；有保存记录时 Wifi_Init 会在后台扫描，扫描完成后再启动 Blinker
     if (Wifi_IsConfigMode())
     {

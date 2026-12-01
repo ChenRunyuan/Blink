@@ -17,6 +17,8 @@
 #include "blinker_app.h"
 #include "Log.h"
 
+static LedHandle *s_led = NULL;   // 状态灯实例（由 init.cpp 注入）
+
 static LedPattern_t s_last_reported = (LedPattern_t)-1;
 
 #define APP_LED_WIFI_LOST_GRACE_MS 3000UL   // 已连接后短暂掉线的宽限期
@@ -141,15 +143,17 @@ static void log_led_event(LedEvent_t event)
 }
 
 /**
- * @brief 安装 LED 事件日志钩子
- * @details 必须在 Led_Init() 之前调用，才能收到“上电自检开始”事件。
+ * @brief 绑定状态灯实例并安装事件日志钩子
+ * @param led 状态灯实例
+ * @details 必须在 Led_Attach 之前调用，才能收到“上电自检开始”事件。
  * @author cry
- * @date 2026-11-30
- * @version 1.0
+ * @date 2026-12-01
+ * @version 1.1
  */
-void AppLed_AttachEvents(void)
+void AppLed_AttachEvents(LedHandle *led)
 {
-    Led_SetEventHook(log_led_event);
+    s_led = led;
+    Led_SetEventHook(s_led, log_led_event);
 }
 
 /**
@@ -162,13 +166,13 @@ void AppLed_AttachEvents(void)
  */
 void AppLed_Task(void)
 {
-    if (Led_IsManual())
+    if (s_led == NULL || Led_IsManual(s_led))
     {
         return;
     }
 
     LedPattern_t want = detect_pattern();
-    if (!Led_SetPattern(want))
+    if (!Led_SetPattern(s_led, want))
     {
         return;
     }

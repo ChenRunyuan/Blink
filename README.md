@@ -20,6 +20,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 Blink/
 ├─ Blink.ino                 # Arduino 入口（setup/loop）
 ├─ secrets.h                 # 点灯 Key（下载后把 **** 换成真实 Key）
+├─ device_config.h           # 硬件引脚/电平/按键阈值/App 控件映射（统一外部配置）
 ├─ src/                      # 应用层与组合根
 │  ├─ init.cpp / init.h      # 唯一装配点：初始化模块并登记所有任务
 │  ├─ blinker_app.cpp/.h     # 点灯云接入
@@ -30,16 +31,25 @@ Blink/
 ├─ libs/                     # 可复用本地库（LED/按键/蜂鸣器/UART/命令/日志/调度/WiFi/存储/时间）
 ├─ tools/                    # 构建与库同步脚本
 ├─ docs/MODULES.md           # 架构、模块接口、移植与版本风险说明
+├─ docs/CONFIG.md            # 硬件与 App 映射配置说明
 └─ .github/workflows/ci.yml  # GitHub Actions：固件编译
 ```
 
 ## 硬件
 
-| 外设 | 默认 GPIO | 说明 |
-| --- | --- | --- |
-| LED | `2` | 板载 LED 或外接 LED（可改 `libs/BlinkLed/src/led.h` 的 `LED_PIN`） |
-| 有源蜂鸣器 | `19` | 单 GPIO 驱动（`libs/BlinkBuzzer/src/buzzer.h`） |
-| 按键 | `0` | BOOT 按键，低电平有效（`libs/BlinkKey/src/key.h`） |
+所有硬件引脚、电平与 App 控件映射统一在根目录 [device_config.h](device_config.h) 中配置，
+`libs/` 下的驱动库不含任何固定引脚定义。
+
+| 外设 | 默认 GPIO | 配置项（device_config.h） | 说明 |
+| --- | --- | --- | --- |
+| LED | `2` | `DEV_LED_PIN` / `DEV_LED_ACTIVE_LEVEL` | 板载或外接 LED；默认高电平点亮 |
+| 有源蜂鸣器 | `19` | `DEV_BUZZER_PIN` / `DEV_BUZZER_ON_LEVEL` / `DEV_BUZZER_OFF_LEVEL` | 单 GPIO 驱动，默认低电平触发 |
+| 按键 | `0` | `DEV_KEY_PIN` / `DEV_KEY_ACTIVE_LEVEL` / `DEV_KEY_USE_PULLUP` | BOOT 按键，默认低电平有效、内部上拉 |
+
+按键阈值（`DEV_KEY_DEBOUNCE_MS` / `DEV_KEY_LONG_MS` / `DEV_KEY_DOUBLE_MS`）、
+蜂鸣器每声时长（`DEV_BUZZER_ON_MS` / `DEV_BUZZER_OFF_MS`）、串口波特率（`DEV_UART_BAUD`）、
+点灯 App 组件键名（`DEV_APP_LED_WIDGET` / `DEV_APP_BUZZER_WIDGET`）同样在该文件中配置。
+完整取值说明与修改示例见 [docs/CONFIG.md](docs/CONFIG.md)。
 
 开发板目标：`esp32:esp32:esp32da`（ESP32 系列均可，按实际板型调整 FQBN）。
 
@@ -56,7 +66,7 @@ arduino-cli core install esp32:esp32@2.0.9
 arduino-cli lib install "Blinker@0.3.10230510"
 ```
 
-### 2. 配置密钥
+### 2. 配置密钥与硬件
 
 打开根目录的 `secrets.h`，把 `****` 替换为点灯控制台分配的真实设备 Key 即可：
 
@@ -65,6 +75,10 @@ arduino-cli lib install "Blinker@0.3.10230510"
 ```
 
 修改后可直接编译；真实密钥不要提交，提交前请把该文件改回 `****`。
+
+硬件接线与点灯 App 控件映射统一在根目录 `device_config.h` 中修改（LED/按键/蜂鸣器引脚与电平、
+按键阈值、蜂鸣器时长、串口波特率、App 数据键名），无需改动 `libs/` 下任何代码。
+逐项说明见 [docs/CONFIG.md](docs/CONFIG.md)。
 
 ### 3. 同步本地库并编译
 
@@ -118,7 +132,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Profile
 
 ## 串口命令
 
-串口参数：`115200 8N1`，命令以换行结束。
+串口参数：默认 `115200 8N1`（波特率可在 `device_config.h` 的 `DEV_UART_BAUD` 修改），命令以换行结束。
 
 | 命令 | 说明 |
 | --- | --- |
@@ -146,11 +160,14 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 ## 架构说明
 
-详细模块接口、依赖方向、移植步骤与版本风险见 [docs/MODULES.md](docs/MODULES.md)。
+详细模块接口、依赖方向、移植步骤与版本风险见 [docs/MODULES.md](docs/MODULES.md)；
+硬件与 App 映射配置见 [docs/CONFIG.md](docs/CONFIG.md)。
 
 核心约定：
 
-- 硬件库只提供 `Init` + `Tick`，不注册任务、不打印业务日志
+- 硬件库只提供 `Attach`/`Init` + `Tick`，不注册任务、不打印业务日志、**不含固定引脚**
+- LED/按键/蜂鸣器/串口库支持多实例（`LedHandle` / `KeyHandle` / `BuzzerHandle` / `UartHandle`），新增第二路只需在 `init.cpp` 增加实例与 Tick
+- 引脚/电平/阈值/App 控件名全部在根目录 `device_config.h` 配置，改接线不需要改库
 - 应用策略只做决策，任务统一在 `src/init.cpp` 登记
 - 任务必须短小非阻塞，定时逻辑使用 `millis()`
 - 主循环每轮空闲休眠 1ms，避免全速空转

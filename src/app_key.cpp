@@ -13,6 +13,9 @@
 #include "blinker_app.h"
 #include "wifi_manager.h"
 
+static LedHandle *s_led = NULL;          // 主按键控制的状态灯实例
+static BuzzerHandle *s_buzzer = NULL;    // 按键提示音实例
+
 /**
  * @brief 按键按下即时反馈，响一声蜂鸣提示
  * @author cry
@@ -21,7 +24,7 @@
  */
 static void on_key_press_beep(void)
 {
-    buzzer_beep(2000, 1);
+    buzzer_beep(s_buzzer, 2000, 1);
 }
 
 /**
@@ -32,7 +35,7 @@ static void on_key_press_beep(void)
  */
 static void on_key_short_led(void)
 {
-    bool on = Led_ManualToggle();       // 翻转并取得翻转后的真实状态
+    bool on = Led_ManualToggle(s_led);  // 翻转并取得翻转后的真实状态
     BlinkerApp_NotifyLedState(on);      // 同步 App 的 btn-led 开关
     BlinkerApp_NotifyKeyEvent("短按");
 }
@@ -47,7 +50,7 @@ static void on_key_short_led(void)
 static void on_key_long_reprovision(void)
 {
     BlinkerApp_NotifyKeyEvent("长按");
-    Led_ManualRelease();
+    Led_ManualRelease(s_led);
     BlinkerApp_NotifyLedState(false);   // 释放手动接管，App 开关同步为关
     Wifi_StartConfigMode();
 }
@@ -65,14 +68,20 @@ static void on_key_double_report(void)
 
 /**
  * @brief 注册按键事件回调
+ * @param key 按键实例
+ * @param led 该按键控制的状态灯实例
+ * @param buzzer 按键提示音实例
  * @author cry
- * @date 2026-11-30
- * @version 1.0
+ * @date 2026-12-01
+ * @version 1.2
  */
-void AppKey_Init(void)
+void AppKey_Init(KeyHandle *key, LedHandle *led, BuzzerHandle *buzzer)
 {
-    Key_RegEvent(KEY_EVENT_PRESS,  on_key_press_beep);       // 按下即响 1 声
-    Key_RegEvent(KEY_EVENT_SHORT,  on_key_short_led);        // 短按翻转 LED + 上报 App
-    Key_RegEvent(KEY_EVENT_LONG,   on_key_long_reprovision); // 长按上报 + 进入配网
-    Key_RegEvent(KEY_EVENT_DOUBLE, on_key_double_report);    // 双击上报 App
+    s_led    = led;
+    s_buzzer = buzzer;
+
+    Key_RegEvent(key, KEY_EVENT_PRESS,  on_key_press_beep);       // 按下即响 1 声
+    Key_RegEvent(key, KEY_EVENT_SHORT,  on_key_short_led);        // 短按翻转 LED + 上报 App
+    Key_RegEvent(key, KEY_EVENT_LONG,   on_key_long_reprovision); // 长按上报 + 进入配网
+    Key_RegEvent(key, KEY_EVENT_DOUBLE, on_key_double_report);    // 双击上报 App
 }

@@ -11,6 +11,8 @@
 #include "wifi_manager.h"
 #include "buzzer.h"
 
+static BuzzerHandle *s_buzzer = NULL;   // 提示音蜂鸣器实例（由 AppWifiPolicy_Init 注入）
+
 /**
  * @brief WiFi 连接成功时的提示音回调，响三声蜂鸣
  * @author cry
@@ -19,7 +21,7 @@
  */
 static void on_wifi_connected_beep(void)
 {
-    buzzer_beep(2000, 3);
+    buzzer_beep(s_buzzer, 2000, 3);
 }
 
 static uint32_t s_last_status_beep = 0;
@@ -45,21 +47,23 @@ void AppWifi_Task(void)
         return;
     }
     if (Wifi_IsConnecting()) return;     // 正在尝试连接（开机握手阶段）→ 静默
-    if (buzzer_is_busy()) return;        // 正在响就别叠加
+    if (buzzer_is_busy(s_buzzer)) return;        // 正在响就别叠加
     if (millis() - s_last_status_beep >= 3000)
     {
-        buzzer_beep(2000, 1);            // 单声短“嘀”
+        buzzer_beep(s_buzzer, 2000, 1);            // 单声短“嘀”
         s_last_status_beep = millis();
     }
 }
 
 /**
- * @brief 注册 WiFi 连接成功钩子（任务由 init.cpp 统一登记）
+ * @brief 绑定提示音蜂鸣器实例并注册 WiFi 连接成功钩子（任务由 init.cpp 统一登记）
+ * @param buzzer 蜂鸣器实例
  * @author cry
- * @date 2023-12-10
- * @version 1.0
+ * @date 2026-12-01
+ * @version 1.1
  */
-void AppWifiPolicy_Init(void)
+void AppWifiPolicy_Init(BuzzerHandle *buzzer)
 {
+    s_buzzer = buzzer;
     Wifi_RegConnectHook(on_wifi_connected_beep);
 }

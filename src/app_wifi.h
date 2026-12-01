@@ -10,12 +10,14 @@
 #ifndef __APP_WIFI_H__
 #define __APP_WIFI_H__
 
+#include "buzzer.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** @brief 注册 WiFi 连接钩子（不注册任务；任务由 init.cpp 统一登记） */
-void AppWifiPolicy_Init(void);
+/** @brief 绑定提示音用的蜂鸣器实例并注册连接钩子（不注册任务） */
+void AppWifiPolicy_Init(BuzzerHandle *buzzer);
 
 /** @brief WiFi 状态提示音循环任务：未连接时每 3 秒提示一次 */
 void AppWifi_Task(void);

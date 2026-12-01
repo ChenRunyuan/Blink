@@ -8,12 +8,15 @@
 #ifndef __APP_CMD_H__
 #define __APP_CMD_H__
 
+#include "led.h"
+#include "buzzer.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** @brief 注册本工程的串口调试指令（在 userInit 末尾调用） */
-void AppCmd_Init(void);
+/** @brief 注册本工程的串口调试指令（led=状态灯实例，buzzer=蜂鸣器实例） */
+void AppCmd_Init(LedHandle *led, BuzzerHandle *buzzer);
 
 #ifdef __cplusplus
 }

@@ -9,14 +9,16 @@
 #ifndef __APP_LED_H__
 #define __APP_LED_H__
 
+#include "led.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** @brief 安装 LED 事件→日志钩子（必须在 Led_Init() 之前调用，才能记录自检开始日志） */
-void AppLed_AttachEvents(void);
+/** @brief 绑定状态灯实例并安装事件→日志钩子（必须在 Led_Attach 之前调用） */
+void AppLed_AttachEvents(LedHandle *led);
 
-/** @brief LED 状态决策循环任务（由 init.cpp 统一登记，在 Led_Init 之后运行） */
+/** @brief LED 状态决策循环任务（由 init.cpp 统一登记，在 Led_Attach 之后运行） */
 void AppLed_Task(void);
 
 #ifdef __cplusplus

@@ -6,9 +6,9 @@
  *   复用配网模块已保存的 WiFi 凭据，在 WiFi 连上后再启动 Blinker，
  *   避免与现有 AP 配网争抢 WiFi 控制权。
  *
- *   App 功能（组件数据键名见下方宏，必须与点灯 App 里设置的“数据键名”一致）：
- *     - btn-led     ：开关板载 LED（on/off，按下发送 tap 时按当前状态翻转）
- *     - btn-buzzer  ：蜂鸣器响一声
+ *   App 功能（组件数据键名在根目录 device_config.h 中配置）：
+ *     - LED 开关组件    ：开关板载 LED（on/off，按下发送 tap 时按当前状态翻转）
+ *     - 蜂鸣器按钮组件  ：蜂鸣器响一声
  *     - 按键事件     ：物理按键的短按/长按/双击经 Blinker.notify 上报
  *
  *   由 init.cpp 调用 BlinkerApp_Init 并登记 BlinkerApp_Task；
@@ -19,6 +19,8 @@
 #define __BLINKER_APP_H__
 
 #include <blink_config.h>
+#include "led.h"
+#include "buzzer.h"
 
 /* ==================== 点灯科技参数 ==================== */
 // Secret Key 放在不进版本库的 secrets.h 中，避免随源码泄露。
@@ -29,18 +31,14 @@
 #error "请创建 secrets.h 并定义 BLINKER_AUTH_KEY（该文件不应提交到版本库）"
 #endif
 
-// App 组件“数据键名”：必须与点灯 App 编辑界面里填的完全一致
-#ifndef BLINKER_LED_WIDGET
-#define BLINKER_LED_WIDGET     "btn-led"
-#endif
-#ifndef BLINKER_BUZZER_WIDGET
-#define BLINKER_BUZZER_WIDGET  "btn-buzzer"
-#endif
+// App 组件“数据键名”与硬件引脚统一在根目录 device_config.h 中配置，
+// 新增/调整 App 按钮映射时无需修改本文件。
+#include "../device_config.h"
 
 /* ==================== 接口 ==================== */
 
-/** 初始化点灯云接入（不注册任务；任务由 init.cpp 统一登记） */
-void BlinkerApp_Init(void);
+/** 初始化点灯云接入（led=状态灯实例，buzzer=蜂鸣器实例，不注册任务；任务由 init.cpp 统一登记） */
+void BlinkerApp_Init(LedHandle *led, BuzzerHandle *buzzer);
 
 /** 点灯云主循环任务：WiFi 连上后自动启动 Blinker 并处理云端消息 */
 void BlinkerApp_Task(void);
