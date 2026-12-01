@@ -1,7 +1,7 @@
 /**
  * @file app_cmd.cpp
  * @brief 应用层串口指令实现
- * @details 本文件集中实现 status/led/buzzer/wifi/wifiscan/wifiset/blinker/reboot，
+ * @details 本文件集中实现 status/led/buzzer/wifi/wifiscan/wifiset/wifidel/blinker/reboot，
  *          并在 AppCmd_Init() 中注册。cmd/uart 模块不需要知道任何业务含义。
  */
 
@@ -59,6 +59,20 @@ static bool cmd_status(const CmdLine_t *cmd)
         Serial.println("连接中");
     else
         Serial.println("未连接");
+
+    Serial.print("已保存 WiFi: ");
+    Serial.print(WifiStore_Count());
+    Serial.print("/");
+    Serial.println(WIFI_STORE_MAX_APS);
+
+    if (wifi_is_connected())
+    {
+        Serial.print("当前 WiFi: ");
+        Serial.print(Wifi_GetSsid());
+        Serial.print(" (");
+        Serial.print((int)WiFi.RSSI());
+        Serial.println(" dBm)");
+    }
 
     Serial.print("点灯云: ");
     if (!BlinkerApp_IsReady())
@@ -156,9 +170,10 @@ static bool cmd_buzzer(const CmdLine_t *cmd)
  * @param cmd 参数：status（默认）、config、clear
  * @return 参数合法返回 true
  * @details
- *   - wifi status：查看当前 WiFi 状态；
+ *   - wifi status：查看当前 WiFi 状态与已保存数量；
+ *   - wifi list：列出已保存的 WiFi；
  *   - wifi config：立即进入 AP 配网模式（等同长按 BOOT0）；
- *   - wifi clear：清除已保存的 SSID/密码，重启后生效。
+ *   - wifi clear：清除全部已保存的 SSID/密码，重启后生效。
  * @author cry
  * @date 2026-11-29
  * @version 1.0
@@ -177,8 +192,28 @@ static bool cmd_wifi(const CmdLine_t *cmd)
         else
             Serial.println("未连接");
 
-        Serial.println("用法: wifi status | wifi config | wifi clear");
-        Serial.println("串口配网: wifiscan 扫描 | wifiset,SSID,密码 保存并重启");
+        Serial.println("用法: wifi status | wifi list | wifi config | wifi clear");
+        Serial.println("串口配网: wifiscan 扫描 | wifiset,SSID,密码 保存 | wifidel,SSID 删除");
+        return true;
+    }
+
+    if (Cmd_NameEq(cmd->arg, "LIST"))
+    {
+        WifiStoreAp_t list[WIFI_STORE_MAX_APS];
+        uint8_t n = WifiStore_List(list, WIFI_STORE_MAX_APS);
+        Serial.print("已保存 ");
+        Serial.print(n);
+        Serial.print("/");
+        Serial.print(WIFI_STORE_MAX_APS);
+        Serial.println(" 个 WiFi：");
+        for (uint8_t i = 0; i < n; ++i)
+        {
+            Serial.print("  ");
+            Serial.print(i + 1);
+            Serial.print(") ");
+            Serial.println(list[i].ssid);
+        }
+        if (n == 0) Serial.println("  （无）");
         return true;
     }
 
@@ -192,13 +227,13 @@ static bool cmd_wifi(const CmdLine_t *cmd)
     if (Cmd_NameEq(cmd->arg, "CLEAR"))
     {
         if (WifiStore_Clear())
-            Serial.println("已清除保存的 WiFi 配置，重启后进入配网模式");
+            Serial.println("已清除全部 WiFi 配置，重启后进入配网模式");
         else
             Serial.println("清除失败，请检查串口日志");
         return true;
     }
 
-    Serial.println("参数错误。用法: wifi status | wifi config | wifi clear");
+    Serial.println("参数错误。用法: wifi status | wifi list | wifi config | wifi clear");
     return false;
 }
 
@@ -301,7 +336,6 @@ static bool cmd_wifiset(const CmdLine_t *cmd)
         Serial.println("示例: wifiset,ChinaNet-ABCD,12345678");
         return true;
     }
-
     const char *comma = strchr(cmd->arg, ',');
     if (comma == NULL)
     {
@@ -359,16 +393,50 @@ static bool cmd_wifiset(const CmdLine_t *cmd)
     Serial.print("，密码长度: ");
     Serial.println(passLen);
 
-    if (!WifiStore_Save(ssid, password))
+    if (!WifiStore_Add(ssid, password))
     {
-        Serial.println("保存失败，请检查串口日志");
+        if (WifiStore_Count() >= WIFI_STORE_MAX_APS)
+            Serial.println("保存失败：已保存 5 个 WiFi，请先用 wifidel,SSID 删除一个");
+        else
+            Serial.println("保存失败，请检查串口日志");
         return false;
     }
 
-    Serial.println("WiFi 配置已保存，正在重启并自动连接...");
+    Serial.print("WiFi 已保存（共 ");
+    Serial.print(WifiStore_Count());
+    Serial.print("/");
+    Serial.print(WIFI_STORE_MAX_APS);
+    Serial.println(" 个），正在重启并自动连接...");
     Serial.flush();
     delay(300);
     ESP.restart();
+    return true;
+}
+
+/**
+ * @brief wifidel：删除一组已保存的 WiFi
+ * @param cmd 参数：要删除的 SSID（完整名称，可含空格）
+ * @return 删除成功或参数错误时返回 true
+ * @details 删除后不会立即断开当前连接，下次开机生效。
+ */
+static bool cmd_wifidel(const CmdLine_t *cmd)
+{
+    if (!cmd->hasArg || cmd->arg[0] == '\0')
+    {
+        Serial.println("用法: wifidel,SSID");
+        return true;
+    }
+
+    if (!WifiStore_Remove(cmd->arg))
+    {
+        Serial.print("未找到已保存的 WiFi: ");
+        Serial.println(cmd->arg);
+        return true;
+    }
+
+    Serial.print("已删除 WiFi: ");
+    Serial.print(cmd->arg);
+    Serial.println("（下次开机生效）");
     return true;
 }
 
@@ -433,9 +501,10 @@ void AppCmd_Init(void)
     registerCmd("status",   cmd_status,   "查看 WiFi/云端/LED/内存/运行时间");
     registerCmd("led",      cmd_led,      "控制 LED: led on|off|toggle");
     registerCmd("buzzer",   cmd_buzzer,   "蜂鸣器响 N 声: buzzer [1-5]");
-    registerCmd("wifi",     cmd_wifi,     "WiFi: wifi status|config|clear");
+    registerCmd("wifi",     cmd_wifi,     "WiFi: wifi status|list|config|clear");
     registerCmd("wifiscan", cmd_wifiscan, "扫描附近 WiFi（串口配网前使用）");
     registerCmd("wifiset",  cmd_wifiset,  "串口配网: wifiset,SSID,密码");
+    registerCmd("wifidel",  cmd_wifidel,  "删除已保存 WiFi: wifidel,SSID");
     registerCmd("blinker",  cmd_blinker,  "查看点灯云连接状态");
     registerCmd("reboot",   cmd_reboot,   "重启设备");
 }

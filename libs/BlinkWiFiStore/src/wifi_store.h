@@ -1,12 +1,12 @@
 /**
  * @file wifi_store.h
- * @brief WiFi 配置存储（专用存储模块，SSID/密码持久化）
+ * @brief WiFi 配置存储（最多 5 组 SSID/密码持久化）
  * @details
- *   本模块把配网得到的 SSID/密码持久保存，下次开机由 wifi 模块读出并自动连接。
- *   存储格式（magic + ssid + pass）由本模块私有定义，具体写到 ESP32 NVS 还是
+ *   本模块把配网得到的多组 SSID/密码持久保存，下次开机由 wifi 模块扫描并选择
+ *   信号最强的一组自动连接。存储格式由本模块私有定义，具体写到 ESP32 NVS 还是
  *   ESP8266 EEPROM 由 wifi_store_port 适配，通用层不感知。
  *
- *   提供 WifiStore_Save（立即落盘，ssid 为空则拒绝）与 WifiStore_Load（无有效数据返回 false）。
+ *   兼容旧版单网络配置：首次读取旧格式时会自动转换为多网络格式。
  *   依赖 config.h、wifi_store_port。
  */
 
@@ -18,8 +18,20 @@
 #define WIFI_STORE_SSID_LEN  33   // SSID 缓冲长度（最长 32 + '\0'）
 #define WIFI_STORE_PASS_LEN  65   // 密码缓冲长度（最长 64 + '\0'，空表示开放网络）
 
-bool WifiStore_Save(const char *ssid, const char *pass); // 保存配置（立即落盘），ssid 为空则拒绝
-bool WifiStore_Load(char *ssid, char *pass);             // 读取配置；无有效数据返回 false
-bool WifiStore_Clear(void);                              // 清除配置（恢复出厂用）；失败返回 false
+#ifndef WIFI_STORE_MAX_APS
+#define WIFI_STORE_MAX_APS   5    // 最多保存的 WiFi 数量
+#endif
+
+/** 一组 WiFi 凭据 */
+typedef struct {
+    char ssid[WIFI_STORE_SSID_LEN];
+    char pass[WIFI_STORE_PASS_LEN];
+} WifiStoreAp_t;
+
+bool WifiStore_Add(const char *ssid, const char *pass);   // 新增或更新一组凭据；已满且不是更新时返回 false
+bool WifiStore_Remove(const char *ssid);                  // 删除指定 SSID；不存在返回 false
+uint8_t WifiStore_List(WifiStoreAp_t *out, uint8_t max);  // 读取全部凭据，返回实际数量
+uint8_t WifiStore_Count(void);                            // 已保存的凭据数量
+bool WifiStore_Clear(void);                               // 清除全部配置；失败返回 false
 
 #endif //__WIFI_STORE_H__

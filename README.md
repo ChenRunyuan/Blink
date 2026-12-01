@@ -6,7 +6,7 @@ ESP32 点灯（Blinker）示例工程：WiFi 配网、LED 状态指示、按键�
 
 ## 功能特性
 
-- **WiFi 配网**：首次上电自动进入 AP 配网；网页扫描 WiFi、保存配置后自动重启
+- **WiFi 配网**：首次上电自动进入 AP 配网；最多保存 5 组 WiFi，开机扫描并自动连接信号最强的一组，失败时依次尝试其余网络
 - **断线自愈**：连接失败按 5s→60s 退避重连；失联超过 10 分钟自动重启
 - **LED 状态机**：上电自检、配网、连接中、连接失败、云端在线、手动开关
 - **按键交互**：按下提示音、短按开关灯、长按重新配网、双击上报点灯 App
@@ -89,11 +89,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Profile
 1. 设备未保存 WiFi 时自动进入 AP 模式，串口 115200 会打印热点名：
    - 热点：`ESP_XXXXXX`（开放热点，无密码）
 2. 手机连接该热点，浏览器打开 `http://192.168.4.1`
-3. 扫描 WiFi → 选择 SSID → 输入密码 → 保存
-4. 保存成功后设备自动重启并连接；失败会留在页面提示，不会假报成功
+3. 扫描 WiFi → 选择 SSID → 输入密码 → 保存（最多保存 5 组，可在“已保存的 WiFi”中删除）
+4. 保存成功后设备自动重启，扫描已保存网络并连接信号最强的一组；失败会留在页面提示，不会假报成功
 5. 配网模式 10 分钟无操作会自动重启回正常流程
 
-> 长按按键可随时重新进入配网模式；`wifi clear` 清除配置后需重启生效。
+> 长按按键可随时重新进入配网模式；`wifi clear` 清除全部配置后需重启生效。
 
 ## 状态指示
 
@@ -125,9 +125,10 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Profile
 | `status` | WiFi/云端/LED/内存/运行时间 |
 | `led on\|off\|toggle` | 控制 LED |
 | `buzzer [1-5]` | 蜂鸣器响 N 声（默认 1） |
-| `wifi status\|config\|clear` | 查看状态 / 进入配网 / 清除配置 |
+| `wifi status\|list\|config\|clear` | 查看状态 / 列出已保存 WiFi / 进入配网 / 清除全部配置 |
 | `wifiscan` | 扫描附近 WiFi（两段式，避免阻塞） |
-| `wifiset,SSID,密码` | 串口配网，例如 `wifiset,MyWiFi,12345678` |
+| `wifiset,SSID,密码` | 串口新增或更新 WiFi，例如 `wifiset,MyWiFi,12345678` |
+| `wifidel,SSID` | 删除一组已保存的 WiFi |
 | `blinker` | 查看点灯云连接状态 |
 | `reboot` | 重启设备 |
 
@@ -159,6 +160,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 - 仓库中的 `secrets.h` 只保留 `****` 占位；本地替换为真实 Key 后请勿提交
 - 提交前请确认 `git diff secrets.h` 中没有真实密钥
 - 配网热点为开放热点（无密码）；仅在未配网或长按进入时开启，10 分钟无操作自动退出
+- 最多保存 5 组 WiFi；开机选择信号最强的一组，连接失败会自动尝试下一组
 - 配网页面保存接口仅接受 POST，并对 SSID 做转义
 - 设备密钥固定在 `secrets.h` 中配置，请勿外传
 

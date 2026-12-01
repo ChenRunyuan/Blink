@@ -173,31 +173,34 @@ bool Cmd_NameEq(const char *a, const char *b);
 职责：STA 自动连接、AP 强制门户配网、连接超时、失联自愈。
 
 ```c
-void Wifi_Init(void);                       // 读取配置并连接，或进入配网
-void Wifi_Tick(void);                       // 每轮 loop 调用：看门狗 + 连接超时 + 配网网页/DNS
+void Wifi_Init(void);                       // 读取已保存网络，扫描后连接最强，或进入配网
+void Wifi_Tick(void);                       // 每轮 loop 调用：看门狗 + 扫描选择 + 连接超时 + 配网网页/DNS
 void Wifi_StartConfigMode(void);
 bool wifi_is_connected(void);
 bool Wifi_IsConnecting(void);
 bool Wifi_IsConfigMode(void);
 void Wifi_RegConnectHook(void (*fn)(void)); // STA 刚连上时通知应用层
-const char *Wifi_GetSsid(void);             // 已配置的 SSID（无配置返回空串）
-const char *Wifi_GetPassword(void);         // 已配置的密码
+const char *Wifi_GetSsid(void);             // 当前选中/连接的 SSID（无配置返回空串）
+const char *Wifi_GetPassword(void);         // 当前选中/连接的密码
 ```
 
 行为要点：
 
 - 配网热点：`ESP_XXXXXX`，开放热点（无密码），10 分钟无操作自动重启
+- 最多保存 5 组 WiFi；开机扫描已保存网络，优先连接信号最强的一组，失败时依次尝试其余网络
 - 连接超时后按 5s→60s 指数退避重连；失联超过 10 分钟重启
-- 配网页保存接口仅接受 `POST /save`，SSID 做 JSON/HTML 转义
+- 配网页支持新增、列出与删除已保存 WiFi；保存接口仅接受 `POST /save`，SSID 做 JSON/HTML 转义
 
 ### 3.7 BlinkWiFiStore
 
-职责：SSID/密码持久化，平台差异由 `wifi_store_port` 适配。
+职责：最多 5 组 SSID/密码持久化，平台差异由 `wifi_store_port` 适配；旧版单网络配置会自动转换。
 
 ```c
-bool WifiStore_Save(const char *ssid, const char *pass);
-bool WifiStore_Load(char *ssid, char *pass);
-bool WifiStore_Clear(void);                 // 返回 false 时由上层提示失败
+bool WifiStore_Add(const char *ssid, const char *pass);   // 新增或更新；已满且非更新时 false
+bool WifiStore_Remove(const char *ssid);                  // 删除指定 SSID
+uint8_t WifiStore_List(WifiStoreAp_t *out, uint8_t max);  // 枚举全部，返回数量
+uint8_t WifiStore_Count(void);                            // 已保存数量
+bool WifiStore_Clear(void);                               // 清空全部，失败返回 false
 ```
 
 ### 3.8 BlinkTimeFmt
@@ -316,7 +319,7 @@ void loop()  { Led_Tick(); }
 | --- | --- |
 | 11 个库联合编译链接 | 通过（BlinkConfig/Log/LoopSched/Led/Key/Buzzer/Uart/Cmd/TimeFmt/WiFiStore/WiFi） |
 | 全部库示例 | 全部通过 |
-| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,148,809 B（87%），RAM 54,956 B（16%） |
+| 实际 Blink 固件（含 Blinker 0.3.10230510，core 2.0.9，默认分区） | 通过：Flash 1,154,057 B（88%），RAM 55,468 B（16%） |
 | GitHub Actions 固件编译 | 已接入，Push/PR 自动执行 |
 
 ### 关于 ESP32 core 版本（重要）

@@ -22,6 +22,7 @@
 // 断线重连退避：5s 起，每次翻倍，最长 60s
 #define WIFI_RETRY_MIN_MS 5000UL
 #define WIFI_RETRY_MAX_MS 60000UL
+#define WIFI_SCAN_TIMEOUT_MS 15000UL   // 启动扫描最长等待时间
 
 // ---------- 内部状态 ----------
 static WebServer        g_web(80);       // 配网网页服务器
@@ -38,40 +39,22 @@ static void (*g_connect_hook)(void) = NULL; // “STA 刚连上成功”钩子�
 static char   g_ssid[WIFI_STORE_SSID_LEN] = {0};   // 当前要连的 WiFi 名
 static char   g_pass[WIFI_STORE_PASS_LEN] = {0};   // 当前要连的 WiFi 密码
 
+// ---------- 多网络选择状态 ----------
+static WifiStoreAp_t g_saved[WIFI_STORE_MAX_APS];  // 开机时读入的已保存网络
+static uint8_t g_saved_count = 0;                  // 已保存网络数量
+static uint8_t g_order[WIFI_STORE_MAX_APS];        // 按信号强度降序排列的索引
+static uint8_t g_order_count = 0;                  // 候选数量
+static uint8_t g_order_pos = 0;                    // 当前尝试的候选位置
+static bool    g_selecting = false;                // 是否正在扫描选择网络
+static uint32_t g_select_start = 0;                // 开始扫描的时刻
+
 // 内部任务前向声明
 static void wifiConnectTask(void);
 static void wifiConfigTask(void);
 static void wifiWatchdogTask(void);
+static void wifiSelectionTask(void);
 
 // ---------- 内部工具 ----------
-
-/**
- * @brief 读取已保存的 WiFi 配置到 g_ssid 与 g_pass
- * @author cry
- * @date 2023-12-10
- * @version 1.0
- * @return 读取到有效配置返回 true，否则返回 false
- */
-static bool wifi_load_cfg(void)
-{
-    return WifiStore_Load(g_ssid, g_pass);
-}
-
-/**
- * @brief 经 wifi_store 专用存储模块保存 WiFi 配置
- * @param ssid 待保存的 WiFi 名称
- * @param pass 待保存的 WiFi 密码
- * @author cry
- * @date 2023-12-10
- * @version 1.0
- */
-static bool wifi_save_cfg(const String &ssid, const String &pass)
-{
-    if (WifiStore_Save(ssid.c_str(), pass.c_str())) return true;
-
-    LOG_E("WiFi 配置保存失败");
-    return false;
-}
 
 /**
  * @brief 开始后台连接指定 WiFi（状态由 Wifi_Tick 推进，连上或超时后自动停止）
@@ -100,6 +83,115 @@ static void wifi_start_connect(const char *ssid, const char *pass)
     g_connect_start = millis();
 
     LOG_I("正在连接 WiFi: %s", g_ssid);
+}
+
+/**
+ * @brief 按扫描结果给已保存网络排序（信号强在前，未扫描到的排在最后）
+ * @param scanCount 扫描结果数量；0 表示没有扫描结果，按保存顺序尝试
+ */
+static void wifi_build_order(int scanCount)
+{
+    int rssi[WIFI_STORE_MAX_APS];
+    for (uint8_t i = 0; i < g_saved_count; ++i)
+    {
+        rssi[i] = -127;   // 未扫描到
+    }
+
+    for (int j = 0; j < scanCount; ++j)
+    {
+        String scanned = WiFi.SSID(j);
+        if (scanned.length() == 0) continue;
+
+        int r = WiFi.RSSI(j);
+        for (uint8_t i = 0; i < g_saved_count; ++i)
+        {
+            if (strcmp(scanned.c_str(), g_saved[i].ssid) == 0 && r > rssi[i])
+            {
+                rssi[i] = r;
+            }
+        }
+    }
+
+    g_order_count = g_saved_count;
+    g_order_pos = 0;
+    for (uint8_t i = 0; i < g_order_count; ++i) g_order[i] = i;
+
+    // 数量很小（最多 5 个），直接选择排序
+    for (uint8_t i = 0; i < g_order_count; ++i)
+    {
+        for (uint8_t j = i + 1; j < g_order_count; ++j)
+        {
+            if (rssi[g_order[j]] > rssi[g_order[i]])
+            {
+                uint8_t tmp = g_order[i];
+                g_order[i] = g_order[j];
+                g_order[j] = tmp;
+            }
+        }
+    }
+
+    if (g_order_count > 0)
+    {
+        uint8_t best = g_order[0];
+        if (scanCount > 0 && rssi[best] > -127)
+            LOG_I("优先连接已保存 WiFi: %s (%d dBm)", g_saved[best].ssid, rssi[best]);
+        else
+            LOG_W("未扫描到已保存的 WiFi，按保存顺序尝试: %s", g_saved[best].ssid);
+    }
+}
+
+/**
+ * @brief 连接排序后的第 pos 个候选网络
+ * @return 候选有效并已发起连接返回 true
+ */
+static bool wifi_connect_candidate(uint8_t pos)
+{
+    if (pos >= g_order_count) return false;
+
+    g_order_pos = pos;
+    const WifiStoreAp_t &ap = g_saved[g_order[pos]];
+    wifi_start_connect(ap.ssid, ap.pass);
+    return true;
+}
+
+/**
+ * @brief 开机选择流程：0 个进配网，1 个直接连，多个扫描后选信号最强
+ */
+static void wifi_begin_selection(void)
+{
+    g_saved_count = WifiStore_List(g_saved, WIFI_STORE_MAX_APS);
+
+    if (g_saved_count == 0)
+    {
+        LOG_I("没有已保存的 WiFi，自动进入配网模式");
+        Wifi_StartConfigMode();
+        return;
+    }
+
+    if (g_saved_count == 1)
+    {
+        g_order_count = 1;
+        g_order[0] = 0;
+        g_order_pos = 0;
+        wifi_start_connect(g_saved[0].ssid, g_saved[0].pass);
+        return;
+    }
+
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.scanDelete();
+
+    if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED)
+    {
+        LOG_W("WiFi 扫描启动失败，按保存顺序尝试连接");
+        wifi_build_order(0);
+        wifi_connect_candidate(0);
+        return;
+    }
+
+    g_selecting = true;
+    g_select_start = millis();
+    LOG_I("已保存 %u 个 WiFi，正在扫描并选择信号最强的网络...", (unsigned)g_saved_count);
 }
 
 /**
@@ -148,6 +240,23 @@ static bool wifiRetryDue(void)
 static void handle_root(void)
 {
     g_web.send_P(200, "text/html; charset=utf-8", WIFI_PAGE_HTML);
+}
+
+/**
+ * @brief 把字符串转义为可安全放入 JSON 的形式
+ */
+static void wifi_json_escape(const char *src, char *dst, size_t dstSize)
+{
+    if (dst == NULL || dstSize == 0) return;
+    size_t e = 0;
+    for (; *src != '\0' && e + 2 < dstSize; ++src)
+    {
+        unsigned char c = (unsigned char)*src;
+        if (c < 0x20 || c == 0x7F) c = '?';              // 控制字符会破坏 JSON
+        else if (c == '"' || c == '\\') dst[e++] = '\\';
+        dst[e++] = (char)c;
+    }
+    dst[e] = '\0';
 }
 
 /**
@@ -203,19 +312,10 @@ static void handle_scan(void)
     else if (off >= (int)jsonSize) off = (int)jsonSize - 1;
     for (int i = 0; i < n; i++)
     {
-        // SSID 内联转义：引号/反斜杠前加反斜杠，避免破坏 JSON（替代原 json_escape）
+        // SSID 转义：引号/反斜杠/控制字符不会破坏 JSON
         String s = WiFi.SSID(i);
-        const char *src = s.c_str();
         char esc[65];
-        int e = 0;
-        for (int j = 0; src[j] != '\0' && e < (int)sizeof(esc) - 2; j++)
-        {
-            unsigned char c = (unsigned char)src[j];
-            if (c < 0x20 || c == 0x7F) c = '?';          // 控制字符会破坏 JSON
-            else if (c == '"' || c == '\\') esc[e++] = '\\';
-            esc[e++] = (char)c;
-        }
-        esc[e] = '\0';
+        wifi_json_escape(s.c_str(), esc, sizeof(esc));
 
         off += snprintf(json + off, jsonSize - off,
                         "%s{\"ssid\":\"%s\",\"rssi\":%d,\"enc\":%s}",
@@ -279,16 +379,72 @@ static void handle_save(void)
         return;
     }
 
-    if (!wifi_save_cfg(ssid, pass))
+    if (!WifiStore_Add(ssid.c_str(), pass.c_str()))
     {
         // 保存失败不能提示成功，更不能重启，否则用户会误以为配网完成
-        g_web.send(500, "text/html; charset=utf-8", "保存失败，请重试，<a href='/'>返回</a>");
+        if (WifiStore_Count() >= WIFI_STORE_MAX_APS)
+        {
+            g_web.send(409, "text/html; charset=utf-8",
+                       "最多保存 5 个 WiFi，请先删除一个，<a href='/'>返回</a>");
+        }
+        else
+        {
+            g_web.send(500, "text/html; charset=utf-8", "保存失败，请重试，<a href='/'>返回</a>");
+        }
         return;
     }
 
-    g_web.send(200, "text/html; charset=utf-8", "已保存，设备即将重启并自动连接...");
+    char msg[96];
+    snprintf(msg, sizeof(msg), "已保存（共 %u/%u 个），设备即将重启并自动连接...",
+             (unsigned)WifiStore_Count(), (unsigned)WIFI_STORE_MAX_APS);
+    g_web.send(200, "text/html; charset=utf-8", msg);
     delay(1000);                     // 等响应发完再重启
     ESP.restart();
+}
+
+/**
+ * @brief 返回已保存的 WiFi 列表（只含 SSID，不含密码）
+ */
+static void handle_saved(void)
+{
+    WifiStoreAp_t list[WIFI_STORE_MAX_APS];
+    uint8_t n = WifiStore_List(list, WIFI_STORE_MAX_APS);
+
+    char json[512];
+    int off = snprintf(json, sizeof(json), "{\"max\":%u,\"aps\":[",
+                       (unsigned)WIFI_STORE_MAX_APS);
+    if (off < 0) off = 0;
+    for (uint8_t i = 0; i < n; ++i)
+    {
+        char esc[WIFI_STORE_SSID_LEN];
+        wifi_json_escape(list[i].ssid, esc, sizeof(esc));
+        off += snprintf(json + off, sizeof(json) - off, "%s{\"ssid\":\"%s\"}",
+                        (i > 0 ? "," : ""), esc);
+        if (off < 0) off = 0;
+        else if (off >= (int)sizeof(json)) off = (int)sizeof(json) - 1;
+    }
+    off += snprintf(json + off, sizeof(json) - off, "]}");
+    if (off >= (int)sizeof(json)) off = (int)sizeof(json) - 1;
+    g_web.send(200, "application/json", json);
+}
+
+/**
+ * @brief 删除一组已保存的 WiFi（不重启，下次开机生效）
+ */
+static void handle_delete(void)
+{
+    String ssid = g_web.arg("ssid");
+    if (ssid.length() == 0)
+    {
+        g_web.send(400, "text/html; charset=utf-8", "SSID 不能为空，<a href='/'>返回</a>");
+        return;
+    }
+    if (!WifiStore_Remove(ssid.c_str()))
+    {
+        g_web.send(404, "text/html; charset=utf-8", "未找到该 WiFi，<a href='/'>返回</a>");
+        return;
+    }
+    g_web.send(200, "text/html; charset=utf-8", "已删除，重启后不再自动连接");
 }
 
 /**
@@ -317,8 +473,9 @@ static void wifiConnectTask(void)
         g_connecting = false;
         g_retry_armed = false;
         g_retry_delay = WIFI_RETRY_MIN_MS;
+        g_order_pos = 0;                 // 下次重连仍从信号最强的网络开始
         IPAddress ip = WiFi.localIP();
-        LOG_I("WiFi 已连接: %s, IP: %u.%u.%u.%u", g_ssid,
+        LOG_I("WiFi 已连接: %s (%d dBm), IP: %u.%u.%u.%u", g_ssid, (int)WiFi.RSSI(),
               (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
         if (g_connect_hook != NULL) g_connect_hook();   // 通知应用层（提示音等策略在注册方）
         return;
@@ -326,10 +483,42 @@ static void wifiConnectTask(void)
     if (millis() - g_connect_start > WIFI_CONNECT_TIMEOUT_MS)
     {
         g_connecting = false;
-        LOG_W("WiFi 连接超时(%s)，稍后自动重试；也可长按按键进入配网模式", g_ssid);
+
+        // 还有下一个已保存网络：继续尝试；全部失败后再进入退避重试
+        if (g_order_pos + 1 < g_order_count)
+        {
+            LOG_W("WiFi 连接超时(%s)，尝试下一个已保存网络", g_ssid);
+            WiFi.disconnect();
+            wifi_connect_candidate(g_order_pos + 1);
+            return;
+        }
+
+        LOG_W("已保存 WiFi 均连接失败(%s)，稍后自动重试；也可长按按键进入配网模式", g_ssid);
         WiFi.disconnect();
+        g_order_pos = 0;
         wifi_schedule_retry();
     }
+}
+
+/**
+ * @brief 开机扫描选择任务：扫描完成后按信号强度排序并连接最强网络
+ */
+static void wifiSelectionTask(void)
+{
+    if (!g_selecting) return;
+
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING)
+    {
+        if ((uint32_t)(millis() - g_select_start) < WIFI_SCAN_TIMEOUT_MS) return;
+        LOG_W("WiFi 扫描超时，按保存顺序尝试连接");
+        n = -1;
+    }
+
+    g_selecting = false;
+    wifi_build_order(n > 0 ? n : 0);   // 先读扫描结果，再释放
+    WiFi.scanDelete();
+    wifi_connect_candidate(0);
 }
 
 /**
@@ -376,25 +565,30 @@ void Wifi_RegConnectHook(void (*fn)(void))
  */
 bool Wifi_IsConnecting(void)
 {
-    return g_connecting;
+    return g_connecting || g_selecting;
 }
 
 /**
- * @brief WiFi 后台推进：失联看门狗 + 连接超时检查 + 配网网页/DNS
+ * @brief WiFi 后台推进：失联看门狗 + 扫描选择 + 连接超时检查 + 配网网页/DNS
  * @details 由外部每轮 loop 调用一次；各阶段内部自行判断是否需要执行。
  */
 void Wifi_Tick(void)
 {
     wifiWatchdogTask();                 // 常驻：掉线自愈
 
-    if (g_connecting)
+    if (g_selecting)
+    {
+        wifiSelectionTask();            // 开机扫描并选择最强网络
+    }
+    else if (g_connecting)
     {
         wifiConnectTask();              // 正在连接时才检查超时/成功
     }
     else if (wifiRetryDue())
     {
-        LOG_I("WiFi 重连: %s", g_ssid);
-        wifi_start_connect(g_ssid, g_pass);
+        g_order_pos = 0;                // 每次重试都从信号最强的网络开始
+        if (wifi_connect_candidate(0)) LOG_I("WiFi 重连: %s", g_ssid);
+        else                           wifi_begin_selection();
     }
 
     if (g_config_mode)
@@ -419,8 +613,10 @@ void Wifi_StartConfigMode(void)
     g_config_start = millis();
     g_retry_armed = false;
 
-    // 停掉正在进行的 STA 连接
+    // 停掉正在进行的 STA 连接与扫描
     g_connecting = false;
+    g_selecting = false;
+    WiFi.scanDelete();
     WiFi.disconnect();
     WiFi.mode(WIFI_AP);
 
@@ -444,7 +640,9 @@ void Wifi_StartConfigMode(void)
     // 注册网页路由
     g_web.on("/", handle_root);
     g_web.on("/scan", handle_scan);
+    g_web.on("/saved", handle_saved);            // 已保存的 WiFi 列表
     g_web.on("/save", HTTP_POST, handle_save);   // 只用 POST，避免密码出现在 URL
+    g_web.on("/delete", HTTP_POST, handle_delete);
     g_web.onNotFound(handle_notfound);
     g_web.begin();
 
@@ -505,7 +703,7 @@ const char *Wifi_GetPassword(void)
  */
 static void wifiWatchdogTask(void)
 {
-    if (g_config_mode || g_connecting) { g_lost_since = 0; return; }  // 配网/连接中不参与计时
+    if (g_config_mode || g_connecting || g_selecting) { g_lost_since = 0; return; }  // 配网/连接/扫描中不参与计时
     if (wifi_is_connected())           { g_lost_since = 0; return; }  // 已连上：清零
 
     if (g_lost_since == 0)
@@ -518,21 +716,12 @@ static void wifiWatchdogTask(void)
 }
 
 /**
- * @brief 初始化 WiFi，读取已保存配置自动连接，无记录则进入配网模式
+ * @brief 初始化 WiFi：读取已保存网络并自动连接信号最强的一个，无记录则进入配网模式
  * @author cry
  * @date 2023-12-10
- * @version 1.0
+ * @version 2.0
  */
 void Wifi_Init(void)
 {
-    if (wifi_load_cfg())
-    {
-        LOG_I("读取到已保存的 WiFi: %s", g_ssid);
-        wifi_start_connect(g_ssid, g_pass);
-    }
-    else
-    {
-        LOG_I("没有已保存的 WiFi，自动进入配网模式");
-        Wifi_StartConfigMode();
-    }
+    wifi_begin_selection();
 }

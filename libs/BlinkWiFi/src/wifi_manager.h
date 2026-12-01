@@ -2,8 +2,9 @@
  * @file wifi_manager.h
  * @brief WiFi 配网模块（STA 自动连接 + AP 强制门户配网，移植自 ESP_MCP23017）
  * @details
- *   本模块负责 WiFi 接入：Wifi_Init 在启动时调用，有已保存 WiFi 就自动连接，
- *   无保存记录则自动进入配网模式；Wifi_StartConfigMode 可手动进入配网模式。
+ *   本模块负责 WiFi 接入：Wifi_Init 在启动时调用，读取最多 5 组已保存网络，
+ *   扫描后优先连接信号最强的一组，无保存记录则自动进入配网模式；
+ *   Wifi_StartConfigMode 可手动进入配网模式。
  *
  *   配网流程：设备开放热点 ESP_XXXXXX（开放热点，无密码）->
  *   手机连上后浏览器经 DNS 劫持+重定向
@@ -34,14 +35,14 @@
 #define WIFI_CONFIG_TIMEOUT_MS (10 * 60 * 1000)
 #endif
 
-void Wifi_Init(void);            // 读取已保存 WiFi 并连接；无保存记录则自动进入配网模式
+void Wifi_Init(void);            // 读取最多 5 组已保存网络，扫描后连接信号最强的一组；无记录则进入配网模式
 void Wifi_Tick(void);            // 后台推进：连接超时、配网网页/DNS、失联自愈（每轮 loop 调用）
 void Wifi_StartConfigMode(void); // 进入 AP 配网模式（开热点 + DNS 劫持 + 配网网页）
 bool wifi_is_connected(void);    // STA 当前是否已连上 WiFi
 bool Wifi_IsConnecting(void);    // 是否正在后台连接 WiFi（开机握手阶段）
 bool Wifi_IsConfigMode(void);    // 是否处于 AP 配网模式（上层据此暂停云端任务，避免切回 STA）
 void Wifi_RegConnectHook(void (*fn)(void)); // 注册"STA 刚连上成功"钩子（一次性触发；传 NULL 清除）
-const char *Wifi_GetSsid(void);      // 已配置的 SSID（无配置返回空串）
+const char *Wifi_GetSsid(void);      // 当前选中的 SSID（无配置返回空串）
 const char *Wifi_GetPassword(void);  // 已配置的密码（无配置返回空串）
 
 #endif //__WIFI_MANAGER_H__
